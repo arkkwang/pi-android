@@ -1,7 +1,6 @@
 package com.example.voiceassist
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -158,15 +157,6 @@ class MainActivity : Activity() {
             "getState" -> { send(proxy,state()); deliverHandoff() }
             "notify" -> Toast.makeText(this,Draft.field(j,"message",500),Toast.LENGTH_LONG).show()
             "openSettings" -> { require(resumed && !recording); startActivityForResult(Intent(this, SettingsActivity::class.java).putExtra("mayChangeConnection",j.optBoolean("mayChangeConnection",false)),72) }
-            "openProfiles" -> {
-                require(resumed && !recording && j.optBoolean("mayChangeConnection",false)) { "请先处理未发送内容或等待请求完成" }
-                val profiles=SettingsStore.profiles(this)
-                AlertDialog.Builder(this).setTitle("切换 Profile").setItems(profiles.map { (if(it.id == SettingsStore.activeId(this)) "✓ " else "") + it.name }.toTypedArray()) { _,index ->
-                    val chosen=profiles[index]
-                    if(chosen.id != SettingsStore.activeId(this)) { SettingsStore.activate(this,chosen.id); openFrontend() }
-                    else send(proxy,state())
-                }.setNegativeButton("取消") { _,_ -> send(proxy,state()) }.setOnCancelListener { send(proxy,state()) }.show()
-            }
             "rememberTarget" -> { require(resumed); SettingsStore.rememberTarget(this,Draft.field(j,"cwd",4096,true)) }
             "recoverDraft" -> { require(resumed); DraftStore.load(this)?.let { send(proxy,JSONObject().put("type","draft").put("draft",it.asWebEdit().json())) } }
             "saveDraft" -> { require(resumed); val draft = Draft.parseWeb(j.getJSONObject("draft")); DraftStore.save(this,draft); send(proxy,JSONObject().put("type","draftSaved").put("id",draft.id)) }

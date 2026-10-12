@@ -53,11 +53,6 @@
     transition = allowed;
     send({ type: 'openSettings', mayChangeConnection: allowed });
   }
-  function openProfiles() {
-    if (!canChangeConnection()) { notify('有未发送文字或请求进行中，请先处理后再切换 Profile'); return; }
-    transition = true;
-    send({ type: 'openProfiles', mayChangeConnection: true });
-  }
   let target = { cwd: '', sessionId: undefined }, route = '', epoch = 0;
   const acknowledgments = new Map();
   function notify(message) {
@@ -159,7 +154,8 @@
     } else if (value.type === 'state') {
       transition = false;
       window.__voiceOverlay.profileName = value.profileName || '';
-      document.querySelector('[data-voice-profiles]')?.replaceChildren(document.createTextNode(`Profile：${value.profileName || '选择'}`));
+      window.__voiceOverlay.hasDraft = Boolean(value.draft && typeof value.draft.text === 'string' && value.draft.text.trim());
+      applyFooter();
       if (!target.cwd) target.cwd = localStorage.getItem(TARGET) || '';
       if (!target.cwd && typeof value.defaultCwd === 'string') target.cwd = value.defaultCwd;
       // A stored state is not a new capture. Never resurrect it or authorize a replay.
@@ -255,15 +251,20 @@
     });
     const panel=drawer();
     if(panel&&!panel.querySelector('[data-voice-settings]')){
-      const button=document.createElement('button');button.dataset.voiceSettings='';button.textContent='语音助手设置';
+      const button=document.createElement('button');button.dataset.voiceSettings='';
       button.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
       button.onclick=openSettings;panel.append(button);
-      const profiles=document.createElement('button');profiles.dataset.voiceProfiles='';
-      profiles.textContent=`Profile：${window.__voiceOverlay.profileName || '选择'}`;profiles.style.cssText=button.style.cssText;
-      profiles.onclick=openProfiles;panel.append(profiles);
-      const recover=document.createElement('button');recover.textContent='恢复本 Profile 的录音草稿';recover.style.cssText=button.style.cssText;
+      const recover=document.createElement('button');recover.dataset.voiceRecover='';recover.textContent='恢复录音草稿';
+      recover.style.cssText=button.style.cssText;
       recover.onclick=()=>send({type:'recoverDraft'});panel.append(recover);
+      applyFooter();
     }
+  }
+  function applyFooter(){
+    const settings=document.querySelector('[data-voice-settings]');
+    if(settings) settings.textContent=window.__voiceOverlay.profileName?`语音助手设置 · ${window.__voiceOverlay.profileName}`:'语音助手设置';
+    const recover=document.querySelector('[data-voice-recover]');
+    if(recover) recover.style.display=window.__voiceOverlay.hasDraft?'':'none';
   }
   function boot(){
     inspect();let scheduled=false;
