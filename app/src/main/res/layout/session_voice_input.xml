@@ -1,0 +1,11 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp" android:background="@color/surface_app">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <View android:id="@+id/pulse_dot" android:layout_width="14dp" android:layout_height="14dp" android:layout_marginEnd="10dp" android:background="@drawable/dot_recording" android:visibility="gone" />
+        <TextView android:id="@+id/status_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="48dp" android:gravity="center_vertical" android:text="准备中" android:textColor="@color/text_primary" android:textSize="24sp" android:textStyle="bold" />
+    </LinearLayout>
+    <TextView android:id="@+id/result_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="96dp" android:maxLines="6" android:scrollbars="vertical" android:textColor="@color/text_primary" android:textSize="20sp" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+        <Button android:id="@+id/close_button" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="取消" />
+        <Button android:id="@+id/done_button" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="完成" android:enabled="false" />
+    </LinearLayout>
+</LinearLayout>

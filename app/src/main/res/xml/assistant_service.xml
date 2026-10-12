@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VoiceInteractionService 的配置：sessionService 指向会话服务，
+     supportsAssist=true 使本应用出现在“数字助手应用”候选列表中 -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.example.voiceassist.AssistantSessionService"
+    android:recognitionService="com.example.voiceassist.AssistRecognitionService"
+    android:supportsAssist="true" />

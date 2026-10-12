@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="accent_blue">#267454</color>
+    <color name="recording_red">#FF453A</color>
+    <color name="surface_floating">#FAFCFA</color>
+    <color name="surface_app">#F5F8F5</color>
+    <color name="text_primary">#192C23</color>
+    <color name="text_secondary">#63746A</color>
+</resources>
