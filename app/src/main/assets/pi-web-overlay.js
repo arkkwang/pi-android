@@ -151,6 +151,9 @@
     } else if (value.type === 'error') {
       for (const ack of acknowledgments.values()) { clearTimeout(ack.timer); ack.reject(Error(value.message)); }
       acknowledgments.clear(); notify(value.message || '操作未完成');
+    } else if (value.type === 'draftCleared') {
+      // 注入/送达后草稿已清：行随即隐藏，不残留死按钮
+      window.__voiceOverlay.hasDraft = false; applyFooter();
     } else if (value.type === 'state') {
       transition = false;
       window.__voiceOverlay.profileName = value.profileName || '';
@@ -254,9 +257,9 @@
       const button=document.createElement('button');button.dataset.voiceSettings='';
       button.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
       button.onclick=openSettings;panel.append(button);
-      const recover=document.createElement('button');recover.dataset.voiceRecover='';recover.textContent='恢复录音草稿';
+      const recover=document.createElement('button');recover.dataset.voiceRecover='';recover.textContent='有未发出的录音，点击填入输入框';
       recover.style.cssText=button.style.cssText;
-      recover.onclick=()=>send({type:'recoverDraft'});panel.append(recover);
+      recover.onclick=()=>{ toggle()?.click(); send({type:'recoverDraft'}); };panel.append(recover);
       applyFooter();
     }
   }

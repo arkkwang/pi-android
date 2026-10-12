@@ -160,7 +160,7 @@ class MainActivity : Activity() {
             "rememberTarget" -> { require(resumed); SettingsStore.rememberTarget(this,Draft.field(j,"cwd",4096,true)) }
             "recoverDraft" -> { require(resumed); DraftStore.load(this)?.let { send(proxy,JSONObject().put("type","draft").put("draft",it.asWebEdit().json())) } }
             "saveDraft" -> { require(resumed); val draft = Draft.parseWeb(j.getJSONObject("draft")); DraftStore.save(this,draft); send(proxy,JSONObject().put("type","draftSaved").put("id",draft.id)) }
-            "clearDraft" -> { require(resumed); val id = Draft.field(j,"id",128); DraftStore.clear(this,id); send(proxy,JSONObject().put("type","draftCleared").put("id",id)) }
+            "clearDraft" -> { require(resumed); val id = Draft.field(j,"id",128); if (DraftStore.clear(this,id)) send(proxy,JSONObject().put("type","draftCleared").put("id",id)) }
             "startRecording" -> {
                 require(resumed && !recording) { "录音已开始或页面不在前台" }
                 val cwd = Draft.field(j,"cwd",4096,true); val mode = VoicePolicy.mode(Draft.field(j,"mode",16))

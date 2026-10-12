@@ -37,14 +37,18 @@ try {
   await page.locator('[data-voice-settings]').click();
   assert.deepEqual((await calls()).at(-1),{type:'openSettings',mayChangeConnection:false});
   assert.equal(await page.locator('textarea').inputValue(),'keep this unsent');
+  await page.locator('textarea').fill('');
   // 恢复行：无草稿隐藏，有草稿才出现，点击发送 recoverDraft，清除后再次隐藏
   assert.equal(await page.locator('[data-voice-recover]').isHidden(),true,'recover hidden without draft');
   await page.evaluate(()=>window.VoiceNative.onmessage({data:JSON.stringify({type:'state',profileName:'a',draft:{id:'d1',text:'pending text',cwd:'/project-a',mode:'replace'}})}));
   assert.equal(await page.locator('[data-voice-recover]').isVisible(),true,'recover visible with draft');
+  assert.equal(await page.locator('[data-voice-recover]').textContent(),'有未发出的录音，点击填入输入框');
   await page.locator('[data-voice-recover]').click();
   assert.deepEqual((await calls()).at(-1),{type:'recoverDraft'});
-  await state('a');
-  assert.equal(await page.locator('[data-voice-recover]').isHidden(),true,'recover hidden after draft cleared');
+  await page.evaluate(()=>window.VoiceNative.onmessage({data:JSON.stringify({type:'draft',draft:{id:'d1',text:'pending text',cwd:'/project-a',mode:'replace',autoSend:false}})}));
+  assert.equal(await page.locator('textarea').inputValue(),'pending text','recovered text injected into input');
+  await page.evaluate(id=>window.VoiceNative.onmessage({data:JSON.stringify({type:'draftCleared',id})}),'d1');
+  assert.equal(await page.locator('[data-voice-recover]').isHidden(),true,'row hides on draftCleared, no dead button');
   await state('a');await page.locator('textarea').fill('');
   await page.evaluate(()=>{void fetch('/submit',{method:'POST'});});
   await page.waitForTimeout(30);

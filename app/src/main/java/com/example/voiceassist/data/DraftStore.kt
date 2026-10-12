@@ -38,9 +38,10 @@ object DraftStore {
         Draft.parse(draft.json()) // apply the same bounded schema to native and web writes
         check(prefs(c).edit().putString(key(profileId), draft.json().toString()).commit()) { "草稿保存失败" }
     }
-    @Synchronized fun clear(c: Context, id: String, profileId: String = SettingsStore.activeId(c)) {
-        if (load(c,profileId)?.id != id) return // Late acknowledgments cannot clear a newer recording.
+    @Synchronized fun clear(c: Context, id: String, profileId: String = SettingsStore.activeId(c)): Boolean {
+        if (load(c,profileId)?.id != id) return false // Late acknowledgments cannot clear a newer recording.
         check(prefs(c).edit().remove(key(profileId)).commit()) { "草稿删除失败" }
+        return true
     }
     @Synchronized fun completeCapture(c: Context, text: String, cwd: String, sessionId: String?, profileId: String = SettingsStore.activeId(c)) {
         // Each completed recording is independent. Prior delivery state is never an entry gate.
