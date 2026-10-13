@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.voiceassist"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.5.3"
+        versionCode = 22
+        versionName = "0.5.10"
     }
 
     buildTypes {
