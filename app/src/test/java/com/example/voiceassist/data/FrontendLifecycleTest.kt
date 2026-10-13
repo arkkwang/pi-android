@@ -38,6 +38,15 @@ class FrontendLifecycleTest {
         assertTrue(handoff.shouldDeliver(true, true))
     }
 
+    @Test fun pendingHandoffCannotInjectAnotherProfilesDraft() {
+        val handoff = DraftHandoff()
+        handoff.request("a")
+        assertFalse(handoff.shouldDeliver(true, true, "b"))
+        assertTrue(handoff.shouldDeliver(true, true, "a"))
+        handoff.delivered()
+        assertFalse(handoff.shouldDeliver(true, true, "a"))
+    }
+
     @Test fun warmHandoffDoesNotReplayOnEveryResume() {
         val handoff = DraftHandoff()
         handoff.request()

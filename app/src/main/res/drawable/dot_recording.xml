@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 录音中的脉动圆点（配合 MicPulse 缩放动画） -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <size android:width="14dp" android:height="14dp" />
-    <solid android:color="@color/recording_red" />
-</shape>

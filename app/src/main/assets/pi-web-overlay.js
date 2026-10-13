@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   if (window.top !== window || window.__voiceOverlay || !window.VoiceNative) return;
-  window.__voiceOverlay = { version: 1 };
+  window.__voiceOverlay = { version: 1, draftDelivery: '' };
   const bridge = window.VoiceNative;
   const send = value => bridge.postMessage(JSON.stringify(value));
   const input = () => document.querySelector('textarea.chat-input-textarea');
@@ -13,7 +13,6 @@
     const original = Storage.prototype[method];
     Storage.prototype[method] = function(key, ...args) { return original.call(this, scopedKey(key), ...args); };
   }
-  const ATTEMPTS = `voice-overlay:${profileId}:attempts:v1`;
   const RESTORE = `voice-overlay:${profileId}:handoff:v1`;
   const TARGET = `voice-overlay:${profileId}:target:v1`;
   const HINT = `voice-overlay:${profileId}:hint:v1`;
@@ -29,12 +28,44 @@
     if (!editor?.parentElement) return;
     const hint = document.createElement('div');
     hint.dataset.voiceHint = '';
-    hint.textContent = '🎤 长按此输入框说话，松开后自动填入；点本条隐藏';
-    hint.style.cssText = 'flex-basis:100%;width:100%;padding:0 0 6px;font-size:12px;line-height:1.4;opacity:.7;cursor:pointer';
+    hint.style.cssText = 'flex-basis:100%;width:100%;padding:0 0 6px;font-size:12px;line-height:1.4;opacity:.7;cursor:pointer;display:flex;align-items:center;gap:5px';
+    hint.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+      + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0">'
+      + '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/>'
+      + '<line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>'
+      + '<span>长按此输入框说话，松开后自动填入；点本条隐藏</span>';
     hint.onclick = dismissHint;
     editor.parentElement.insertBefore(hint, editor);
   }
-  let transition = false, submitting = 0, externalBusy = false;
+  let transition = false, submitting = 0;
+  // 统一发送信号：录音只产文字进输入框，发送永远由用户在网页里显式确认；
+  // 同源 /api/agent/(new|:id) 请求体 {type:"prompt"} 且响应 2xx + JSON success:true 才算该消息已发出，上报 native 做自动学习。
+  // source 是注入后的完整编辑基线，并绑定注入时的路由；发送时先认领（暂离，防止并发重复携带同一录音）；
+  // 仅在业务确认成功时消费，失败保留供重试；主动清空/路由切换/新录音注入都推进 epoch 使旧快照不再复活。
+  let source = null, sourceEpoch = 0;
+  function promptFromBody(body) {
+    if (typeof body !== 'string' || body.length > 200000) return null;
+    try {
+      const value = JSON.parse(body);
+      if (value && value.type === 'prompt' && typeof value.message === 'string' && value.message.trim()) return value.message;
+    } catch {}
+    return null;
+  }
+  // 只认真实 prompt 端点，避免其他同形请求误触发送信号。
+  function promptEndpoint(resource) {
+    try {
+      const url = new URL(typeof resource?.url === 'string' ? resource.url : resource, location.href);
+      return url.origin === location.origin && /^\/api\/agent\/(new|[^/]+)$/.test(url.pathname);
+    } catch { return false; }
+  }
+  // 业务确认只读 clone，原响应与请求体原样交还页面；非 2xx 或 success!=true 都算失败。
+  async function confirmSent(response) {
+    try {
+      if (!response || !response.ok) return false;
+      const value = await response.clone().json();
+      return Boolean(value && value.success === true);
+    } catch { return false; }
+  }
   // Include the original frontend's mutating fetches in the switch gate.
   const originalFetch = window.fetch.bind(window);
   window.fetch = async (resource, options) => {
@@ -42,11 +73,42 @@
     const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
     if (mutation && transition) throw Error('Profile transition');
     if (mutation) submitting++;
-    try { return await originalFetch(resource, options); }
+    const prompt = mutation && promptEndpoint(resource) ? promptFromBody(options?.body ?? (typeof resource === 'object' && resource !== null ? resource.body : null)) : null;
+    let claim = null, claimEpoch = 0;
+    if (prompt) {
+      // 认领前同步核对绑定路由：history 改 URL 后同一 task 的 fetch 不等 DOM 观察者
+      if (source && source.route !== location.href) { source = null; sourceEpoch++; }
+      claim = source; claimEpoch = sourceEpoch; source = null;
+    }
+    // 失败恢复同样核对当前路由：切换后不复活旧快照
+    const keepOnFailure = () => { if (claim && claim.route === location.href && sourceEpoch === claimEpoch && source === null) source = claim; };
+    try {
+      const response = await originalFetch(resource, options);
+      if (prompt) {
+        // 业务确认（含响应体解析）在途也计入切换闸门；不改变原 fetch 返回时机
+        submitting++;
+        void confirmSent(response).then(confirmed => {
+          try {
+            if (!confirmed) { keepOnFailure(); return; }
+            try { send({ type: 'sent', text: prompt, ...(claim && claim.baseline !== prompt ? { original: claim.baseline } : {}) }); } catch {}
+          }
+          finally { submitting--; }
+        });
+      }
+      return response;
+    }
+    catch (error) { keepOnFailure(); throw error; }
     finally { if (mutation) submitting--; }
   };
+  // 前端程序清空（发送后重置）不产生 input 事件；只有真实用户编辑的删除输入才算主动清空，此时基线失效。
+  document.addEventListener('input', event => {
+    const editor = event.target;
+    if (!(editor instanceof HTMLTextAreaElement) || editor.value !== '') return;
+    if (!(event.isTrusted || String(event.inputType || '').startsWith('delete'))) return;
+    if (editor === input()) { source = null; sourceEpoch++; }
+  }, true);
   function canChangeConnection() {
-    return !input()?.value && !submitting && !externalBusy && !acknowledgments.size && !sessionStorage.getItem(RESTORE);
+    return !input()?.value && !submitting && !sessionStorage.getItem(RESTORE);
   }
   function openSettings() {
     const allowed = canChangeConnection();
@@ -54,13 +116,13 @@
     send({ type: 'openSettings', mayChangeConnection: allowed });
   }
   let target = { cwd: '', sessionId: undefined }, route = '', epoch = 0;
-  const acknowledgments = new Map();
   function notify(message) {
     send({ type: 'notify', message });
   }
   async function syncTarget() {
     if (transition || route === location.href) return;
     route = location.href;
+    source = null; sourceEpoch++; // 切换路由/会话：旧基线不再套用到新会话的消息
     const stamp = ++epoch, query = new URLSearchParams(location.search);
     const id = query.get('session'), cwd = query.get('cwd');
     if (cwd && !id) target = { cwd, sessionId: undefined };
@@ -83,10 +145,18 @@
     if (!editor) return false;
     // Use the public DOM input contract, not React internals or a synthetic Send click.
     const before = editor.value;
-    const value = before + (before && !/\s$/.test(before) ? '\n' : '') + draft.text;
+    const separator = before && !/\s$/.test(before) ? '\n' : '';
+    const value = before + separator + draft.text;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, value);
     editor.dispatchEvent(new Event('input', { bubbles: true }));
     inserted.add(draft.id);
+    // 每次注入都推进 epoch：更早在途的 claim 失败后不得复活已被新认领取代的旧快照
+    sourceEpoch++;
+    // 同一路由仍有未认领基线：保留原基线并按实际分隔符追加本段，此前手改仍留在 diff 里可学习；
+    // 基线已被认领、失效或绑定路由已变：以当前完整输入重建基线
+    source = source && source.route === location.href
+      ? { baseline: source.baseline + separator + draft.text, route: location.href }
+      : { baseline: value, route: location.href };
     editor.style.height = 'auto'; editor.style.height = `${Math.min(editor.scrollHeight, 200)}px`;
     return true;
   }
@@ -100,64 +170,19 @@
     sessionStorage.setItem(RESTORE, JSON.stringify(draft));
     if (!new URLSearchParams(location.search).has('cwd') && draft.cwd) location.assign(`/?cwd=${encodeURIComponent(draft.cwd)}`);
   }
-  function saveWithoutAuthorization(draft) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { acknowledgments.delete(draft.id); reject(Error('保存未确认')); }, 5000);
-      acknowledgments.set(draft.id, { resolve, reject, timer });
-      send({ type: 'saveDraft', draft: { ...draft, autoSend: false } });
-    });
-  }
-  async function externalCapture(draft) {
-    if (transition || externalBusy) return;
-    if (typeof draft.cwd !== 'string' || !draft.cwd.trim()) {
-      notify('尚未选择项目或默认目录：本次未发送，请先选择项目；录音已保留为文字');
-      await saveWithoutAuthorization(draft).catch(() => {});
-      showTranscript({ ...draft, autoSend: false });
-      return;
-    }
-    externalBusy = true;
-    try {
-    // At-most-once local intent: record before either native ACK or the HTTP request.
-    let attempts;
-    try {
-      attempts = JSON.parse(localStorage.getItem(ATTEMPTS) || '{}');
-      if (Object.hasOwn(attempts, draft.id)) return;
-      attempts[draft.id] = 'pending';
-      localStorage.setItem(ATTEMPTS, JSON.stringify(attempts));
-    } catch { notify('无法保存发送记录，本次未发送'); showTranscript(draft); return; }
-    try {
-      await saveWithoutAuthorization(draft);
-      const response = await fetch('/api/agent/new', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cwd: draft.cwd, type: 'prompt', message: draft.text })
-      });
-      const result = await response.json();
-      if (!response.ok || result.success !== true || typeof result.sessionId !== 'string') throw Error('发送未确认');
-      attempts[draft.id] = result.sessionId;
-      localStorage.setItem(ATTEMPTS, JSON.stringify(attempts));
-      send({ type: 'clearDraft', id: draft.id });
-      location.assign(`/?session=${encodeURIComponent(result.sessionId)}`);
-    } catch {
-      notify('发送未确认，请先查看会话列表；不会自动重发');
-      showTranscript({ ...draft, autoSend: false });
-    }
-    } finally { externalBusy = false; }
-  }
   bridge.onmessage = event => {
     let value; try { value = JSON.parse(event.data); } catch { return; }
-    if (value.type === 'draftSaved') {
-      const ack = acknowledgments.get(value.id);
-      if (ack) { clearTimeout(ack.timer); acknowledgments.delete(value.id); ack.resolve(); }
-    } else if (value.type === 'error') {
-      for (const ack of acknowledgments.values()) { clearTimeout(ack.timer); ack.reject(Error(value.message)); }
-      acknowledgments.clear(); notify(value.message || '操作未完成');
+    if (value.type === 'error') {
+      notify(value.message || '操作未完成');
     } else if (value.type === 'draftCleared') {
       // 注入/送达后草稿已清：行随即隐藏，不残留死按钮
-      window.__voiceOverlay.hasDraft = false; applyFooter();
+      window.__voiceOverlay.hasDraft = false; window.__voiceOverlay.draftDelivery = ''; applyFooter();
     } else if (value.type === 'state') {
       transition = false;
       window.__voiceOverlay.profileName = value.profileName || '';
       window.__voiceOverlay.hasDraft = Boolean(value.draft && typeof value.draft.text === 'string' && value.draft.text.trim());
+      // delivery:'unconfirmed' 表示发送未确认：恢复行仅换提示文案，点击仍走 native recoverDraft 确认流程
+      window.__voiceOverlay.draftDelivery = value.draft?.delivery === 'unconfirmed' ? 'unconfirmed' : '';
       applyFooter();
       if (!target.cwd) target.cwd = localStorage.getItem(TARGET) || '';
       if (!target.cwd && typeof value.defaultCwd === 'string') target.cwd = value.defaultCwd;
@@ -165,8 +190,7 @@
     } else if (value.type === 'draft' && value.draft && typeof value.draft.text === 'string') {
       const draft = value.draft;
       if (!draft.text.trim()) return;
-      if (draft.autoSend === true && !draft.sessionId) void externalCapture(draft);
-      else showTranscript(draft);
+      showTranscript(draft);
     }
   };
 
@@ -254,6 +278,11 @@
     });
     const panel=drawer();
     if(panel&&!panel.querySelector('[data-voice-settings]')){
+      const session=document.createElement('button');session.dataset.voiceSession='';
+      // 与设置/恢复两行同为按钮默认居中，保持侧栏底部三行对齐一致
+      session.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
+      session.onclick=()=>{const id=currentSessionId();if(id)send({type:'copySessionId',id});else notify('当前没有会话');};
+      panel.append(session);
       const button=document.createElement('button');button.dataset.voiceSettings='';
       button.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
       button.onclick=openSettings;panel.append(button);
@@ -262,12 +291,24 @@
       recover.onclick=()=>{ toggle()?.click(); send({type:'recoverDraft'}); };panel.append(recover);
       applyFooter();
     }
+    updateSessionRow();
+  }
+  function currentSessionId(){ return new URLSearchParams(location.search).get('session') || ''; }
+  function updateSessionRow(){
+    const row=document.querySelector('[data-voice-session]');if(!row)return;
+    const id=currentSessionId();
+    const label=id?`当前会话 · ${id.length>14?id.slice(0,14)+'…':id}`:'当前会话 · 尚未创建';
+    if(row.textContent!==label)row.textContent=label;
   }
   function applyFooter(){
     const settings=document.querySelector('[data-voice-settings]');
-    if(settings) settings.textContent=window.__voiceOverlay.profileName?`语音助手设置 · ${window.__voiceOverlay.profileName}`:'语音助手设置';
+    if(settings) settings.textContent=window.__voiceOverlay.profileName?`Pi 语音设置 · ${window.__voiceOverlay.profileName}`:'Pi 语音设置';
     const recover=document.querySelector('[data-voice-recover]');
-    if(recover) recover.style.display=window.__voiceOverlay.hasDraft?'':'none';
+    if(recover) {
+      recover.style.display=window.__voiceOverlay.hasDraft?'':'none';
+      const label=window.__voiceOverlay.draftDelivery==='unconfirmed'?'发送结果未确认，请先检查会话列表':'有未发出的录音，点击填入输入框';
+      if(recover.textContent!==label) recover.textContent=label;
+    }
   }
   function boot(){
     inspect();let scheduled=false;

@@ -9,7 +9,9 @@ data class ConnectionConfig(val url: String, val user: String, val password: Str
 /** A handoff is delivered once a trusted page has its bridge listener. Reload does not discard it. */
 class DraftHandoff {
     private var pending = false
-    fun request() { pending = true }
-    fun shouldDeliver(resumed: Boolean, bridgeReady: Boolean): Boolean = pending && resumed && bridgeReady
+    private var profileId = ""
+    fun request(profile: String = "") { pending = true; profileId = profile }
+    fun shouldDeliver(resumed: Boolean, bridgeReady: Boolean, activeProfile: String = ""): Boolean =
+        pending && resumed && bridgeReady && profileId == activeProfile
     fun delivered() { pending = false }
 }

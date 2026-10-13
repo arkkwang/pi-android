@@ -1,36 +1,32 @@
 package com.example.voiceassist.data
 
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class DraftAuthorizationTest {
-    @Test fun existingAndInAppDraftsDefaultToManual() {
-        assertFalse(Draft("old","text","/work",null,"replace").autoSend)
-        assertFalse(Draft.capture("text","/work",null,"replace").autoSend)
-        assertFalse(Draft.capture("text","/work","session","append").autoSend)
+    // 恢复草稿结构上不存在自动发送授权；外部捕获当次提交的授权不持久化。
+    @Test fun draftsCarryNoSendAuthorization() {
+        assertEquals(setOf("id","text","cwd","mode"), Draft.capture("text","/work",null,"replace").json().keySet())
     }
-    @Test fun onlyNewExternalCaptureGetsAuthorization() {
-        val first = Draft.externalCapture("first","/selected")
-        val second = Draft.externalCapture("second","/selected")
-        assertTrue(first.autoSend)
-        assertNull(first.sessionId)
-        assertEquals("/selected",first.cwd)
-        assertNotEquals(first.id,second.id)
+    @Test fun legacyDraftsRemainUnsentAndUnconfirmedStateRoundTripsWithoutSendAuthority() {
+        val ordinary = Draft.capture("text", "/work", null, "replace")
+        assertEquals(DraftDelivery.UNSENT, Draft.parse(ordinary.json()).delivery)
+        val pending = ordinary.copy(delivery = DraftDelivery.UNCONFIRMED)
+        assertEquals(pending, Draft.parse(pending.json()))
+        assertEquals("unconfirmed", pending.json().getString("delivery"))
+        assertFalse(pending.json().has("autoSend"))
     }
-    @Test fun WebEditsCannotRetainOrUpgradeAuthorization() {
-        val external = Draft.externalCapture("first","/selected")
-        val manual = external.asWebEdit()
-        assertFalse(manual.autoSend)
-        assertEquals(external.id,manual.id)
-        assertEquals(external.text,manual.text)
-        assertFalse(manual.asWebEdit().autoSend)
+    @Test fun invalidDeliveryStateIsRejected() {
+        val json = Draft.capture("text", "/work", null, "replace").json().put("delivery", "auto-send")
+        assertTrue(runCatching { Draft.parse(json) }.isFailure)
     }
     @Test fun appendModeStillCreatesIndependentNativeCapture() {
-        val old = Draft.externalCapture("first","/selected")
+        val old = Draft.capture("first","/selected",null,"replace")
         val next = Draft.capture("second","/selected","session","append")
         assertNotEquals(old.id,next.id)
         assertEquals("second",next.text)
-        assertFalse(next.autoSend)
+        assertEquals("session",next.sessionId)
     }
     @Test fun everyCaptureHasFreshIdentityAndOnlyItsOwnText() {
         val old = Draft.capture("pending", "/old", "old-session", "replace")
@@ -38,12 +34,5 @@ class DraftAuthorizationTest {
         assertNotEquals(old.id, fresh.id)
         assertEquals("new", fresh.text)
         assertEquals("new-session", fresh.sessionId)
-    }
-    @Test fun storedAuthorizationIsStrictBooleanWithBackwardCompatibleDefault() {
-        assertFalse(Draft.storedAutoSend(null))
-        assertFalse(Draft.storedAutoSend(false))
-        assertTrue(Draft.storedAutoSend(true))
-        assertTrue(runCatching { Draft.storedAutoSend("true") }.isFailure)
-        assertTrue(runCatching { Draft.storedAutoSend(1) }.isFailure)
     }
 }

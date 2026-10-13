@@ -4,30 +4,30 @@ import android.content.Context
 import org.json.JSONObject
 import java.util.UUID
 
-data class Draft(val id: String, val text: String, val cwd: String, val sessionId: String?, val mode: String, val autoSend: Boolean = false) {
-    fun json() = JSONObject().put("id", id).put("text", text).put("cwd", cwd).put("mode", mode).put("autoSend",autoSend).apply {
+// 恢复记录不携带发送授权：恢复只填文字；外部入口的一次性提交由当次捕获操作授权，不从落盘记录重放。
+enum class DraftDelivery { UNSENT, UNCONFIRMED }
+
+data class Draft(val id: String, val text: String, val cwd: String, val sessionId: String?, val mode: String,
+                 val delivery: DraftDelivery = DraftDelivery.UNSENT) {
+    fun json() = JSONObject().put("id", id).put("text", text).put("cwd", cwd).put("mode", mode).apply {
         sessionId?.let { put("sessionId", it) }
+        if (delivery == DraftDelivery.UNCONFIRMED) put("delivery", "unconfirmed")
     }
-    fun asWebEdit(): Draft = copy(autoSend = false)
     companion object {
         fun field(j: JSONObject, key: String, max: Int, empty: Boolean = false): String {
             val s = j.get(key)
             require(s is String && s.length <= max && (empty || s.isNotBlank()) && !s.contains('\u0000')) { "$key 无效" }
             return s
         }
-        fun storedAutoSend(value: Any?): Boolean {
-            require(value == null || value is Boolean) { "autoSend 无效" }
-            return value == true
-        }
-        fun parse(j: JSONObject): Draft = parseFields(j, fromWeb = false)
-        fun parseWeb(j: JSONObject): Draft = parseFields(j, fromWeb = true).asWebEdit()
-        private fun parseFields(j: JSONObject, fromWeb: Boolean) = Draft(field(j,"id",128), field(j,"text",100000,true), field(j,"cwd",4096,true),
+        fun parse(j: JSONObject): Draft = Draft(field(j,"id",128), field(j,"text",100000,true), field(j,"cwd",4096,true),
             if (j.has("sessionId") && !j.isNull("sessionId")) field(j,"sessionId",1024) else null,
             VoicePolicy.mode(field(j,"mode",16)),
-            // Web input is never an authority, even if it supplies true or a malformed value.
-            if (fromWeb) false else storedAutoSend(if (j.isNull("autoSend")) null else j.opt("autoSend")))
+            when (j.optString("delivery", "unsent")) {
+                "unsent" -> DraftDelivery.UNSENT
+                "unconfirmed" -> DraftDelivery.UNCONFIRMED
+                else -> error("草稿发送状态无效")
+            })
         fun capture(text: String, cwd: String, sessionId: String?, mode: String) = Draft(UUID.randomUUID().toString(), text, cwd, sessionId, mode)
-        fun externalCapture(text: String, cwd: String): Draft = capture(text,cwd,null,"replace").copy(autoSend = true)
     }
 }
 object DraftStore {
@@ -43,8 +43,17 @@ object DraftStore {
         check(prefs(c).edit().remove(key(profileId)).commit()) { "草稿删除失败" }
         return true
     }
+    @Synchronized fun saveIfEmpty(c: Context, draft: Draft, profileId: String) {
+        check(load(c, profileId) == null) { "请先从侧栏处理上一条录音；本次文字可复制保存" }
+        save(c, draft, profileId)
+    }
+    /** Late network results must not recreate a deleted draft or overwrite a newer capture. */
+    @Synchronized fun markDelivery(c: Context, id: String, delivery: DraftDelivery, profileId: String): Boolean {
+        val draft = load(c, profileId)?.takeIf { it.id == id } ?: return false
+        save(c, draft.copy(delivery = delivery), profileId)
+        return true
+    }
     @Synchronized fun completeCapture(c: Context, text: String, cwd: String, sessionId: String?, profileId: String = SettingsStore.activeId(c)) {
-        // Each completed recording is independent. Prior delivery state is never an entry gate.
-        save(c, Draft.capture(text,cwd,sessionId,"replace"),profileId)
+        saveIfEmpty(c, Draft.capture(text,cwd,sessionId,"replace"),profileId)
     }
 }
