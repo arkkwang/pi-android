@@ -12,3 +12,7 @@
 **/node_modules/
 **/test-results/
 /app/build/
+
+# 本地临时产物：Playwright MCP 会话记录与临时预览图
+.playwright-mcp/
+tools/*.tmp.png
