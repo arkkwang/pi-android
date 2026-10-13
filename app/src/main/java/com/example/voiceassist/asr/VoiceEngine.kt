@@ -16,14 +16,17 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 /**
  * 端侧语音识别引擎（进程级单例，见 [AsrEngine]）：sherpa-onnx + SenseVoice int8（中英为主）。
  *
  * - 模型直接从 APK assets 加载；助手服务/输入法创建时预热，用户触发时通常已就绪
  * - 麦克风 16kHz 单声道 PCM 采集
- * - 边录边出字：录音期间每 ~0.8s 对已录内容做一次增量解码刷新显示（[startListening] 的
- *   onPartial），停止后整句解码出最终版（[stopListening]）
+ * - 边录边出字：录音期间每 ~0.8s 解码刷新显示（[startListening] 的 onPartial），停止后出
+ *   最终版（[stopListening]）
+ * - 停顿分句：静音 ≥700ms 切一段，各段独立解码，段间以空格连接（[PauseSplitter]，按 100ms
+ *   块 RMS 判定）；全程未切出段时退回整段解码，行为等同不分句
  * - 模型加载、部分解码、最终解码共用单线程，天然串行，无并发访问问题
  *
  * 所有回调都在后台线程触发，调用方需自行切到 UI 线程。
@@ -39,6 +42,10 @@ class VoiceEngine internal constructor(context: Context) {
     private val capturing = AtomicBoolean(false)
     private val chunks = ArrayList<FloatArray>()
     private val sampleRate = 16000
+
+    // 停顿分句：capture 线程喂 RMS，解码线程读段区间并缓存已完成段的文本
+    private val splitter = PauseSplitter()
+    private val closedTexts = ArrayList<String>()
 
     // 部分解码调度：保证同一时刻最多一个部分解码任务在队列里
     private val partialPending = AtomicBoolean(false)
@@ -116,6 +123,7 @@ class VoiceEngine internal constructor(context: Context) {
             return
         }
         synchronized(chunks) { chunks.clear() }
+        synchronized(splitter) { splitter.reset(); closedTexts.clear() }
         lastPartialAt = 0L
         session++
         val mySession = session
@@ -146,6 +154,7 @@ class VoiceEngine internal constructor(context: Context) {
                 val f = FloatArray(n)
                 for (i in 0 until n) f[i] = buf[i] / 32768.0f
                 synchronized(chunks) { chunks.add(f) }
+                synchronized(splitter) { splitter.feed(rms(f)) }
                 maybeSubmitPartial(mySession, onPartial)
             }
         }.apply { name = "voice-capture" }.also { it.start() }
@@ -166,11 +175,25 @@ class VoiceEngine internal constructor(context: Context) {
             try {
                 val rec = recognizer ?: return@execute
                 if (mySession != session) return@execute // 会话已换代，丢弃过期部分结果
-                val stream = rec.createStream()
-                for (c in snapshot) stream.acceptWaveform(c, sampleRate)
-                rec.decode(stream)
-                val text = rec.getResult(stream).text.trim()
-                stream.release()
+                // 已关段只解码一次并缓存；进行中段每次重解，前缀直接复用
+                val pending = synchronized(splitter) {
+                    val cs = splitter.closed()
+                    if (cs.size > closedTexts.size) cs.drop(closedTexts.size) else emptyList()
+                }
+                for (r in pending) {
+                    val t = decodeRange(rec, snapshot, r)
+                    synchronized(splitter) { closedTexts.add(t) }
+                }
+                val open = synchronized(splitter) { splitter.openRange() }
+                    ?.let { decodeRange(rec, snapshot, it) }
+                    .orEmpty()
+                val prefix = synchronized(splitter) { closedTexts.joinToString(" ") }
+                // 全程未切出段（阈值不适应环境等）→ 退回整段解码，行为等同不分句
+                val text = when {
+                    prefix.isEmpty() && open.isEmpty() ->
+                        decodeRange(rec, snapshot, PauseSplitter.Range(0, snapshot.size))
+                    else -> joinSegments(listOf(prefix, open))
+                }
                 if (mySession == session && capturing.get() && text.isNotEmpty()) onPartial(text)
             } catch (t: Throwable) {
                 Log.w(TAG, "部分解码失败: ${t.message}")
@@ -201,12 +224,12 @@ class VoiceEngine internal constructor(context: Context) {
                     return@execute
                 }
                 val t0 = System.currentTimeMillis()
-                val stream = rec.createStream()
-                for (c in snapshot) stream.acceptWaveform(c, sampleRate)
-                rec.decode(stream)
-                val text = rec.getResult(stream).text.trim()
-                stream.release()
-                Log.i(TAG, "最终解码 ${System.currentTimeMillis() - t0}ms, ${snapshot.size * 100 / sampleRate}s 音频")
+                val ranges = synchronized(splitter) { splitter.finish() }
+                val texts = ArrayList<String>(synchronized(splitter) { closedTexts })
+                for (k in texts.size until ranges.size) texts += decodeRange(rec, snapshot, ranges[k])
+                val text = if (ranges.isEmpty()) decodeRange(rec, snapshot, PauseSplitter.Range(0, snapshot.size))
+                    else joinSegments(texts)
+                Log.i(TAG, "最终解码 ${System.currentTimeMillis() - t0}ms, ${snapshot.size * 100 / sampleRate}s 音频, ${ranges.size} 段")
                 onFinal(text)
             } catch (t: Throwable) {
                 Log.e(TAG, "识别失败", t)
@@ -219,6 +242,7 @@ class VoiceEngine internal constructor(context: Context) {
         session++
         stopCapture()
         synchronized(chunks) { chunks.clear() }
+        synchronized(splitter) { splitter.reset(); closedTexts.clear() }
     }
 
     private fun stopCapture() {
@@ -234,6 +258,23 @@ class VoiceEngine internal constructor(context: Context) {
         }
         record = null
         if (hadCapture) VoiceTiming.mark("capture.stopped",stopStarted)
+    }
+
+    /** 解码 [range] 指定的 chunk 区间，返回去空白后的文本。 */
+    private fun decodeRange(rec: OfflineRecognizer, chunks: List<FloatArray>, range: PauseSplitter.Range): String {
+        if (range.end <= range.start) return ""
+        val stream = rec.createStream()
+        for (k in range.start until minOf(range.end, chunks.size)) stream.acceptWaveform(chunks[k], sampleRate)
+        rec.decode(stream)
+        val text = rec.getResult(stream).text.trim()
+        stream.release()
+        return text
+    }
+
+    private fun rms(f: FloatArray): Float {
+        var s = 0.0
+        for (v in f) s += v.toDouble() * v
+        return sqrt(s / f.size).toFloat()
     }
 
     companion object {
