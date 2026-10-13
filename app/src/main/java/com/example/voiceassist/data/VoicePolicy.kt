@@ -12,5 +12,17 @@ object VoicePolicy {
         require(port in 1..65535)
         return "${uri.scheme}://${uri.host.lowercase()}:$port"
     }
+    fun validSessionId(value: String) = value.matches(Regex("[A-Za-z0-9._-]{1,128}"))
+
+    /** Preserve unrelated options, but an explicit target replaces both old navigation parameters. */
+    fun sessionUrl(base: String, sessionId: String): String {
+        origin(base)
+        require(validSessionId(sessionId)) { "会话 ID 无效" }
+        val uri = URI(base)
+        val query = uri.rawQuery.orEmpty().split('&').filter { part ->
+            part.isNotEmpty() && java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") !in setOf("cwd", "session")
+        } + ("session=" + java.net.URLEncoder.encode(sessionId, "UTF-8"))
+        return "${uri.scheme}://${uri.rawAuthority}${uri.rawPath.orEmpty().ifEmpty { "/" }}?${query.joinToString("&")}"
+    }
     fun mode(value: String): String = value.also { require(it == "append" || it == "replace") { "草稿模式无效" } }
 }

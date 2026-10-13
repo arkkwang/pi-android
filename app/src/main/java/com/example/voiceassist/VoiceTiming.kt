@@ -11,6 +11,6 @@ object VoiceTiming {
     fun configure(context: Context) { enabled = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
     fun now(): Long = SystemClock.elapsedRealtime()
     fun mark(event: String, started: Long? = null) {
-        if (enabled) Log.d("VoiceLifecycle", "t=${now()} $event" + (started?.let { " durationMs=${now() - it}" } ?: ""))
+        if (enabled) Log.i("VoiceLifecycle", "t=${now()} $event" + (started?.let { " durationMs=${now() - it}" } ?: ""))
     }
 }
