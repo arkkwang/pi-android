@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="accent_blue">#267454</color>
+    <!-- 品牌绿：主控件、强调色与启动图标背景共用 -->
+    <color name="accent_green">#267454</color>
     <color name="recording_red">#FF453A</color>
     <color name="surface_floating">#FAFCFA</color>
     <color name="surface_app">#F5F8F5</color>
