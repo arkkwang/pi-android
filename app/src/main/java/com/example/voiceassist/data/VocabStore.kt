@@ -4,8 +4,10 @@ import android.content.Context
 import java.io.File
 
 /**
- * 词库存取：filesDir/vocab.txt，一行一个词条，# 开头为注释。
- * 进程内缓存，保存时刷新；转录收尾处调用 [correct] 自动纠错。
+ * 词库存取：filesDir/vocab.txt。
+ * 每行一个词条；`误写=词条` 为显式映射（字面替换）；# 开头为注释。
+ * 进程内缓存，保存时刷新；转录收尾处调用 [correct] 自动纠错
+ * （合并 LearnedStore 的自动学习映射）。
  */
 object VocabStore {
 
@@ -27,6 +29,26 @@ object VocabStore {
         cache = lines
     }
 
-    fun correct(ctx: Context, text: String): PinyinCorrector.Corrected =
-        PinyinCorrector.correct(text, load(ctx))
+    fun correct(ctx: Context, text: String): PinyinCorrector.Corrected {
+        val lines = load(ctx)
+        return PinyinCorrector.correct(
+            text,
+            vocabLines = lines,
+            learnedMappings = LearnedStore.mappings(ctx).map { it.wrong to it.right },
+        )
+    }
+
+    /** 词条行：非空、非注释、不含映射分隔符。 */
+    fun words(lines: List<String>): List<String> =
+        lines.map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.contains('=') && !it.contains('＝') }
+
+    /** 显式映射行：`误写=词条`（兼容全角＝，取第一个分隔符）。 */
+    fun explicitMappings(lines: List<String>): List<Pair<String, String>> =
+        lines.asSequence()
+            .map { it.replace('＝', '=').trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains('=') }
+            .map { val i = it.indexOf('='); it.substring(0, i).trim() to it.substring(i + 1).trim() }
+            .filter { (w, r) -> w.isNotEmpty() && r.isNotEmpty() }
+            .toList()
 }

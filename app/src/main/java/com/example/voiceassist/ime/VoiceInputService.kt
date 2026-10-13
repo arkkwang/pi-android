@@ -18,6 +18,7 @@ import com.example.voiceassist.ACTION_PTT_DOWN
 import com.example.voiceassist.ACTION_PTT_UP
 import com.example.voiceassist.R
 import com.example.voiceassist.asr.AsrEngine
+import com.example.voiceassist.data.LearningPipeline
 import com.example.voiceassist.data.VocabStore
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.recording.RecordingController
