@@ -7,9 +7,11 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.view.View
 import android.widget.*
 import com.example.voiceassist.data.*
 import com.example.voiceassist.net.ServerDirectories
+import com.example.voiceassist.net.CaptureDelivery
 import java.util.concurrent.Executors
 
 class SettingsActivity : Activity() {
@@ -47,9 +49,24 @@ class SettingsActivity : Activity() {
         }
         body.button("个人词库") {
             val words=EditText(this).apply { setText(VocabStore.load(this@SettingsActivity).joinToString("\n")); minLines=4 }
-            AlertDialog.Builder(this).setTitle("个人词库（每行一词）").setView(words).setNegativeButton("取消",null)
+            AlertDialog.Builder(this).setTitle("个人词库（每行一词；误写=词条 为强制映射）").setView(words).setNegativeButton("取消",null)
                 .setPositiveButton("保存") { _,_ -> VocabStore.save(this,words.text.lines()); toast("词库已保存") }.show()
         }
+        body.button("自动学习（映射）") { showLearned() }
+    }
+
+    /** 自动学习映射：点按删除该条；清空后重新从零积累。 */
+    private fun showLearned() {
+        val maps=LearnedStore.mappings(this).sortedByDescending { it.count }
+        if (maps.isEmpty()) { toast("暂无自动学习映射，手改过的同音错词会出现在这里"); return }
+        val items=maps.map { "${it.wrong} → ${it.right} ×${it.count}" }
+        AlertDialog.Builder(this).setTitle("自动学习映射（点按删除该条）")
+            .setItems(items.toTypedArray()) { _, which ->
+                val m=maps[which]; LearnedStore.removeMapping(this,m.wrong,m.right); toast("已删除映射")
+                showLearned()
+            }
+            .setPositiveButton("清空学习内容") { _,_ -> LearnedStore.clear(this); toast("已清空") }
+            .setNegativeButton("关闭",null).show()
     }
     private fun edit(existing: ServerProfile?) {
         val body=body(); val id=existing?.id ?: SettingsStore.newId()
@@ -83,23 +100,36 @@ class SettingsActivity : Activity() {
         body.label("HTTP 仅用于可信局域网。目录列表只读，不创建目录。修改地址或密码会清空默认目录与记忆目标，请重新选择；有录音草稿时不能修改连接。")
         fun save(activate: Boolean) {
             runCatching {
-                val profile=ServerProfile(id,name.text.toString().trim(),url.text.toString().trim(),password.text.toString(),cwd.text.toString().trim())
+                // 空名 Profile 在列表里是无字可点的空白按钮，保存前拦截
+                val newName=name.text.toString().trim()
+                require(newName.isNotEmpty()) { "请填写 Profile 名称" }
+                val profile=ServerProfile(id,newName,url.text.toString().trim(),password.text.toString(),cwd.text.toString().trim())
                 val active=SettingsStore.active(this)
                 require(mayChangeConnection || (active != null && (!activate || active.id == id) && (active.id != id || active.connection() == profile.connection()))) { "请先返回网页处理未发送内容或等待请求完成，再修改当前连接或切换" }
                 val saved=SettingsStore.save(this,profile)
                 if(activate) SettingsStore.activate(this,saved.id)
             }.onSuccess { if(activate) finish() else { toast("已保存"); showSettings() } }.onFailure { toast(it.message ?: "保存失败") }
         }
+        // 保存/放弃是一组常规动作，相邻可就近选择；删除恢复代价高，后置并拉开距离、红字警示
         body.button("保存") { save(false) }
         body.button("保存并使用") { save(true) }
-        if(existing != null) body.button("删除 Profile") {
-            if(existing.id == SettingsStore.activeId(this) && !mayChangeConnection) { toast("请先返回网页处理未发送内容，再删除当前 Profile"); return@button }
-            AlertDialog.Builder(this).setTitle("删除 ${existing.name}？").setMessage("删除此连接、默认目录和本地录音草稿；不删除服务器上的会话。当前 Profile 删除后会切换到剩余的第一个。")
-                .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
-                    runCatching { SettingsStore.delete(this,existing.id) }.onSuccess { showSettings() }.onFailure { toast("删除失败") }
-                }.show()
-        }
         body.button("取消") { showSettings() }
+        if(existing != null) {
+            body.addView(View(this).apply { minimumHeight = dp(32) })
+            body.addView(Button(this).apply {
+                text = "删除 Profile"
+                setTextColor(getColor(R.color.recording_red))
+                minHeight = dp(48)
+                setOnClickListener {
+                    if(existing.id == SettingsStore.activeId(this@SettingsActivity) && !mayChangeConnection) { this@SettingsActivity.toast("请先返回网页处理未发送内容，再删除当前 Profile"); return@setOnClickListener }
+                    val inFlight = if (CaptureDelivery.shared.isSending(existing.id)) " 此连接有请求正在提交，删除不会撤销服务器请求。" else ""
+                    AlertDialog.Builder(this@SettingsActivity).setTitle("删除 ${existing.name}？").setMessage("删除此连接、默认目录和本地录音草稿；不删除服务器上的会话。当前 Profile 删除后会切换到剩余的第一个。" + inFlight)
+                        .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
+                            runCatching { SettingsStore.delete(this@SettingsActivity,existing.id) }.onSuccess { showSettings() }.onFailure { this@SettingsActivity.toast("删除失败") }
+                        }.show()
+                }
+            })
+        }
     }
     private fun chooseDirectory(client: ServerDirectories, selected: (String) -> Unit) {
         val content=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),0,dp(16),0) }
