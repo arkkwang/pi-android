@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="start_voice_capture"
+        android:enabled="true"
+        android:icon="@drawable/ic_mic"
+        android:shortcutShortLabel="@string/shortcut_capture_short"
+        android:shortcutLongLabel="@string/shortcut_capture_long">
+        <intent
+            android:action="com.example.voiceassist.action.START_CAPTURE"
+            android:targetPackage="com.example.voiceassist"
+            android:targetClass="com.example.voiceassist.ShortcutCaptureActivity" />
+    </shortcut>
+</shortcuts>

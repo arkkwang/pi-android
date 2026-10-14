@@ -13,7 +13,7 @@ object WebAuthentication {
         val connection = URL("$origin/api/web-auth").openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8000; connection.readTimeout = 8000
+            connection.connectTimeout = 3000; connection.readTimeout = 8000
             connection.requestMethod = "POST"; connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             connection.setRequestProperty("Origin", origin)

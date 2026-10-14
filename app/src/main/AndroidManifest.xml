@@ -22,7 +22,17 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- AI-key/App Shortcut foreground entry: independent of the default assistant role. -->
+        <activity
+            android:name=".ShortcutCaptureActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.example.voiceassist.capture"
+            android:theme="@style/Theme.VoiceAssist.Recording" />
 
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".RecordingActivity" android:exported="false" android:theme="@style/Theme.VoiceAssist.Recording" />

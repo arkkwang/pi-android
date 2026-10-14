@@ -10,4 +10,6 @@
     <string name="ime_copied">无焦点输入框，已复制到剪贴板</string>
     <string name="vocab_applied">词库纠错：%1$s</string>
     <string name="record_seconds">%1$d 秒</string>
+    <string name="shortcut_capture_short">开始语音</string>
+    <string name="shortcut_capture_long">录音并新建 Pi 会话</string>
 </resources>
