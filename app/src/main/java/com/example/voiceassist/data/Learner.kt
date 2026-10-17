@@ -4,6 +4,11 @@ package com.example.voiceassist.data
  * 字符 diff 定位修改，以修改稿的词边界扩展映射；个人词库只辅助分词，不是学习门槛。
  * 同音/近音完整词可通用；其他可信修改只保存所在短句的字面映射，限制适用范围。
  * 不自动收集未修改的词，不产生单字全局规则。纯插入/删除不作为纠错学习。
+ *
+ * OOV 连续单字 run 会把改动扩成“伪词”（run 内未改动字两侧同音，同音判定必然通过），
+ * 学出的 run 级映射离开原句就匹配不上。因此同音判定前先向内裁掉两侧与原文相同、
+ * 且落在 OOV run 里的边缘字（词典词边界保留，两侧保底 ≥2 字），
+ * 让映射落在真正改动的字上，如“上部署→上布暑”裁成“部署→布暑”。
  */
 object Learner {
     // 字符 LCS 的内存/时间为 O(n*m)，必须在分配矩阵前限制原文长度。
@@ -48,6 +53,24 @@ object Learner {
             oldText.substring(oldBoundary(start, true), oldBoundary(end, false)) to newText.substring(start, end)
 
         val spans = tokenizer.spans(newText, knownWords)
+        fun spanAt(pos: Int): Tokenizer.Span? = spans.firstOrNull { pos >= it.start && pos < it.end }
+        fun isHanzi(c: Char) = c in '\u4e00'..'\u9fff'
+        // 先裁到真正差异的核心（只裁 OOV run 里的相同边缘字；词典词边界、标点/拉丁不裁），
+        // 核心不足 2 字时优先向左补一个字：中文词错音多在词尾，词头更稳（张炜→张伟，而不是 炜说→伟说）。
+        fun trimOovEdges(from: Int, to: Int): Pair<Int, Int> {
+            var s = from; var e = to
+            fun oldLen() = oldBoundary(e, false) - oldBoundary(s, true)
+            while (e - s > 1 && oldLen() > 1 &&
+                oldText[oldBoundary(s, true)] == newText[s] &&
+                isHanzi(newText[s]) && spanAt(s)?.inDict == false) s++
+            while (e - s > 1 && oldLen() > 1 &&
+                oldText[oldBoundary(e, false) - 1] == newText[e - 1] &&
+                isHanzi(newText[e - 1]) && spanAt(e - 1)?.inDict == false) e--
+            if (e - s < 2) {
+                if (s > from) s-- else if (e < to) e++
+            }
+            return s to e
+        }
         val mappings = linkedSetOf<Pair<String, String>>()
         for (e in edits) {
             if (e.oldStart == e.oldEnd || e.start == e.end) continue
@@ -55,7 +78,8 @@ object Learner {
             if (touched.isEmpty()) continue
             val start = minOf(e.start, touched.first().start)
             val end = maxOf(e.end, touched.last().end)
-            val (wrong, right) = pair(start, end)
+            val (wrongStart, wrongEnd) = trimOovEdges(start, end)
+            val (wrong, right) = pair(wrongStart, wrongEnd)
             if (PinyinCorrector.fuzzyHomophone(wrong, right)) {
                 mappings += wrong to right
                 continue

@@ -5,6 +5,7 @@ package com.example.voiceassist.data
  *
  * - [dict] 为词表（assets/dict.txt 即 jieba 词表第一列，仅收录 ≥2 字的含汉字词条）
  * - [tokens] 把文本切成：词典词 / 连续单字步进串（视为词典外，OOV）/ 英文数字串
+ * - [Span.inDict] 标记该 token 是词典词（含 personal words）；OOV run 与英文数字串为 false
  *
  * 仅供编辑 diff 学习做 token 对齐用，不做专有名词候选提取。
  */
@@ -43,7 +44,7 @@ class Tokenizer(dict: Set<String>) {
     }
 
     /** 保留原文坐标，避免 diff 扩词时丢失标点、空白与重复词的位置。 */
-    data class Span(val start: Int, val end: Int, val text: String)
+    data class Span(val start: Int, val end: Int, val text: String, val inDict: Boolean)
 
     fun spans(text: String, extraWords: Set<String> = emptySet()): List<Span> {
         val tokenizer = if (extraWords.isEmpty()) this else Tokenizer(dict + extraWords)
@@ -52,7 +53,7 @@ class Tokenizer(dict: Set<String>) {
             val start = text.indexOf(token, offset)
             check(start >= offset)
             offset = start + token.length
-            Span(start, offset, token)
+            Span(start, offset, token, token in tokenizer.dict)
         }
     }
 

@@ -124,4 +124,34 @@ class LearnerTest {
         val r = Learner.learn("这个功嫩很好用", "这个功能确实很好用", tokenizer)
         assertEquals(listOf("这个功嫩很好用" to "这个功能确实很好用"), r)
     }
+
+    @Test fun oovRunCorrectionIsTrimmedToTheChangedWord() {
+        // OOV 连续单字 run 会把改动扩成“伪词”：裁掉相同边缘字后，同音判定落在改动词上
+        val tokenizer = Tokenizer(setOf("一声"))
+        val r = Learner.learn("我跟张炜说了一声", "我跟张伟说了一声", tokenizer)
+        assertEquals(listOf("张炜" to "张伟"), r)
+        // 学到的映射不再锁在原句里，换个句子也能纠正
+        assertEquals("张伟在吗", PinyinCorrector.correct("张炜在吗", emptyList(), r).text)
+    }
+
+    @Test fun trimmedMappingGeneralizesAcrossContexts() {
+        val tokenizer = Tokenizer(setOf("服务器"))
+        val r = Learner.learn("把项目布暑到服务器", "把项目部署到服务器", tokenizer)
+        assertEquals(listOf("布暑" to "部署"), r)
+        assertEquals("部署生产环境", PinyinCorrector.correct("布暑生产环境", emptyList(), r).text)
+    }
+
+    @Test fun longOovRunHomophoneStillLearnsTheChangedCore() {
+        // 词典全未命中时整句是 OOV run，同音判定曾因超长失败退化为整句映射；
+        // 差异核心不足 2 字时优先带词头（修浩→修好，而不是 浩了→好了）
+        val r = Learner.learn("我们马上把这个东西修浩了", "我们马上把这个东西修好了", Tokenizer(setOf()))
+        assertEquals(listOf("修浩" to "修好"), r)
+        assertEquals("把东西修好了", PinyinCorrector.correct("把东西修浩了", emptyList(), r).text)
+    }
+
+    @Test fun dictWordEdgesAreNotTrimmedAway() {
+        // 改动落在词典词内时保留完整词映射，不裁成单字或碎片
+        assertEquals(listOf("配制器" to "配置器"),
+            Learner.learn("这个配制器很好用", "这个配置器很好用", Tokenizer(setOf("这个", "配制", "配置器", "很好用"))))
+    }
 }

@@ -18,8 +18,13 @@ class TokenizerTest {
     }
     @Test fun spansPreserveOffsetsAcrossPunctuationAndRepeatedWords() {
         val text = "我们，调试 我们"
-        assertEquals(listOf(Tokenizer.Span(0, 2, "我们"), Tokenizer.Span(3, 5, "调试"),
-            Tokenizer.Span(6, 8, "我们")), tk.spans(text))
+        assertEquals(listOf(Tokenizer.Span(0, 2, "我们", true), Tokenizer.Span(3, 5, "调试", true),
+            Tokenizer.Span(6, 8, "我们", true)), tk.spans(text))
+    }
+
+    @Test fun oovRunsAndLatinAreNotDictWords() {
+        val spans = Tokenizer(setOf("调试")).spans("我们调试GLM")
+        assertEquals(listOf(false, true, false), spans.map { it.inDict })
     }
 
     @Test fun personalWordsOnlyAssistSegmentation() {
