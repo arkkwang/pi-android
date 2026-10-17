@@ -45,10 +45,12 @@ class RecordingController(context: Context, private val status: (String, Boolean
             val correctionStarted = VoiceTiming.now()
             val corrected = runCatching { VocabStore.correct(ctx, raw).text }
             VoiceTiming.mark("recording.corrected",correctionStarted)
+            // Final-only local punctuation; failures keep the corrected text. Still on engine worker.
+            val finished = corrected.map { engine.punctuateFinal(it) }
             main.post {
                 if (token != generation || !owns) return@post
                 VoiceTiming.mark("recording.final",started)
-                corrected.fold(onSuccess = { text ->
+                finished.fold(onSuccess = { text ->
                     release()
                     if (text.isBlank()) status("没有听到内容，请取消后重试", false) else final(text)
                 }, onFailure = { fail("词库纠错失败") })

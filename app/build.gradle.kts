@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.voiceassist"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.5.12"
+        versionCode = 25
+        versionName = "0.5.13"
     }
 
     buildTypes {
@@ -22,7 +22,7 @@ android {
     }
 
     androidResources {
-        // 227MB 模型不压缩打包：加快首启加载，避免 AssetManager 流式解压开销
+        // ASR 与标点 ONNX 模型不压缩：避免 AssetManager 流式解压开销
         noCompress += "onnx"
     }
 

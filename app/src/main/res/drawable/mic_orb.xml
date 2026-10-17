@@ -2,6 +2,12 @@
 <!-- 麦克风圆球：空闲态（品牌绿），ripple 提供按压反馈 -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
     android:color="#33FFFFFF">
+    <!-- Explicit oval mask keeps press feedback inside the orb, never in a square. -->
+    <item android:id="@android:id/mask">
+        <shape android:shape="oval">
+            <solid android:color="#FFFFFFFF" />
+        </shape>
+    </item>
     <item>
         <shape android:shape="oval">
             <solid android:color="@color/accent_green" />

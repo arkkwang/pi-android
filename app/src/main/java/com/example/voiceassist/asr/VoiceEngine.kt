@@ -46,6 +46,7 @@ class VoiceEngine internal constructor(context: Context) {
     // 停顿分句：capture 线程喂 RMS，解码线程读段区间并缓存已完成段的文本
     private val splitter = PauseSplitter()
     private val closedTexts = ArrayList<String>()
+    private val finalPunctuator = FinalPunctuator(appContext)
 
     // 部分解码调度：保证同一时刻最多一个部分解码任务在队列里
     private val partialPending = AtomicBoolean(false)
@@ -237,6 +238,9 @@ class VoiceEngine internal constructor(context: Context) {
             }
         }
     }
+
+    /** Called by RecordingController on this engine's worker after lexicon correction. */
+    internal fun punctuateFinal(text: String): String = finalPunctuator.restore(text)
 
     fun cancelListening() {
         session++

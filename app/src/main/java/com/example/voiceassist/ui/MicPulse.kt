@@ -1,5 +1,6 @@
 package com.example.voiceassist.ui
 
+import android.animation.ValueAnimator
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.view.View
@@ -10,6 +11,7 @@ object MicPulse {
 
     fun start(v: View) {
         stop(v)
+        if (!ValueAnimator.areAnimatorsEnabled()) return
         val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.12f)
         val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.12f)
         ObjectAnimator.ofPropertyValuesHolder(v, sx, sy).apply {

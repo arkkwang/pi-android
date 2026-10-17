@@ -16,19 +16,25 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
+        <!-- Reserve pulse bounds without scaling or moving the surrounding status text. -->
         <FrameLayout
-            android:id="@+id/ime_orb"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="@drawable/mic_orb"
-            android:contentDescription="@string/mic_desc">
-
-            <ImageView
-                android:layout_width="26dp"
-                android:layout_height="26dp"
+            android:layout_width="72dp"
+            android:layout_height="72dp">
+            <FrameLayout
+                android:id="@+id/ime_orb"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
                 android:layout_gravity="center"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_mic" />
+                android:background="@drawable/mic_orb"
+                android:contentDescription="@string/mic_desc">
+
+                <ImageView
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_mic" />
+            </FrameLayout>
         </FrameLayout>
 
         <LinearLayout

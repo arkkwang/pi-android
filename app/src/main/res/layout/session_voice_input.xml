@@ -1,8 +1,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp" android:background="@color/surface_app">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-        <!-- 与应用内主控件同款麦克风圆球：空闲绿、录音红并脉动，状态由代码切换 -->
-        <FrameLayout android:id="@+id/recording_orb" android:layout_width="56dp" android:layout_height="56dp" android:background="@drawable/mic_orb" android:importantForAccessibility="no">
-            <ImageView android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_mic" />
+        <!-- 72dp 容器为 56dp 圆球的 1.12 倍脉动留空间，避免被父布局矩形边界裁切。 -->
+        <FrameLayout android:layout_width="72dp" android:layout_height="72dp" android:importantForAccessibility="no">
+            <FrameLayout android:id="@+id/recording_orb" android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="center" android:background="@drawable/mic_orb" android:importantForAccessibility="no">
+                <ImageView android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_mic" />
+            </FrameLayout>
         </FrameLayout>
         <TextView android:id="@+id/status_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="14dp" android:minHeight="48dp" android:gravity="center_vertical" android:text="准备中" android:textColor="@color/text_primary" android:textSize="20sp" />
         <TextView android:id="@+id/time_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="@color/text_secondary" android:textSize="16sp" android:visibility="gone" />
