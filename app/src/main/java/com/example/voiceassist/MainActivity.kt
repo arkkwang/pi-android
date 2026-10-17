@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var connection: ConnectionConfig? = null
     private val sessionNavigation = SessionNavigation()
     private val handoff = DraftHandoff()
+    private val profileFallback = ProfileFallback()
     private var loadStarted = 0L
     private fun configuredConnection() = SettingsStore.active(this)?.connection() ?: ConnectionConfig("","pi","")
     private val io = Executors.newSingleThreadExecutor()
@@ -54,7 +55,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume(); resumed = true
         VoiceTiming.mark("main.resume")
-        if (connection != configuredConnection()) openFrontend()
+        if (connection != configuredConnection()) {
+            profileFallback.reset() // 连接已被外部改变，回退轮次重新计
+            openFrontend()
+        }
         else {
             // WebView 已创建不代表登录完成；Cookie 就绪前不能导航或消费目标。
             web?.let { view -> sessionNavigation.takeReadySession(SettingsStore.activeId(this))?.let { id ->
@@ -95,7 +99,7 @@ class MainActivity : Activity() {
         layout.addView(TextView(this).apply { text = message; textSize = 18f })
         layout.addView(Button(this).apply { text = "连接与权限设置"; minHeight = 48; setOnClickListener { startActivityForResult(Intent(this@MainActivity, SettingsActivity::class.java),72) } })
         // 地址未配置或无效时重试必然同样失败，只给设置入口；重试留给网络类瞬时失败
-        if (retryable) layout.addView(Button(this).apply { text = "重试"; minHeight = 48; setOnClickListener { openFrontend() } })
+        if (retryable) layout.addView(Button(this).apply { text = "重试"; minHeight = 48; setOnClickListener { profileFallback.reset(); openFrontend() } })
         setContentView(layout)
     }
     private fun openFrontend() {
@@ -105,10 +109,12 @@ class MainActivity : Activity() {
         web?.destroy(); web = null
         val config = configuredConnection(); connection = config
         loadStarted = VoiceTiming.now(); VoiceTiming.mark("frontend.create generation=$generation")
+        // 地址无效/未配置是“当前 Profile 不可用”，自动试下一个；WebView 能力不足是设备问题，只给提示。
+        val origin = runCatching { VoicePolicy.origin(config.url) }.getOrElse { fallbackOrFail(it); return }
         runCatching {
-            trustedOrigin = VoicePolicy.origin(config.url)
             require(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) { "系统 WebView 不支持安全 Profile 隔离，请更新 Android System WebView" }
         }.onFailure { fail(it.message ?: "请先设置连接地址", retryable = false); return }
+        trustedOrigin = origin
         val overlay = "window.__voiceProfileId=" + JSONObject.quote(config.profileId) + ";" + assets.open("pi-web-overlay.js").bufferedReader().use { it.readText() }
         val view = WebView(this); web = view
         view.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = true; mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW }
@@ -155,7 +161,8 @@ class MainActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed || generation != pageGeneration) return@runOnUiThread
                 result.onSuccess { cookies ->
-                    val manager = CookieManager.getInstance()
+                    val manager = CookieManager.getInstance() // auth 成功：当前 Profile 可用，回退轮次结束
+                    profileFallback.reset()
                     fun showAuthenticatedPage() {
                         if (isDestroyed || generation != pageGeneration) return
                         VoiceTiming.mark("cookies.ready",loadStarted)
@@ -187,11 +194,26 @@ class MainActivity : Activity() {
                         } }
                     }
                     }
-                }.onFailure { fail(it.message ?: "连接失败") }
+                }.onFailure { fallbackOrFail(it) }
             }
         }
     }
     private fun sessionUrl(sessionId: String) = VoicePolicy.sessionUrl(configuredConnection().url, sessionId)
+
+    /** 当前 Profile 不可用（地址无效/连不上/登录失败）：按保存顺序自动试下一个，选中即成为 active。 */
+    private fun fallbackOrFail(error: Throwable) {
+        val active = SettingsStore.active(this)
+        val next = profileFallback.next(SettingsStore.profiles(this), active?.id.orEmpty())
+        if (next == null) {
+            val total = SettingsStore.profiles(this).size
+            fail((error.message ?: "连接失败") + if (total > 1) "。已依次尝试全部 $total 个 Profile。" else "", retryable = true)
+            return
+        }
+        VoiceTiming.mark("profile.fallback to=" + next.id.take(8))
+        SettingsStore.activate(this, next.id)
+        Toast.makeText(this, "「${active?.name ?: "当前 Profile"}」不可用，已切换到「${next.name}」", Toast.LENGTH_LONG).show()
+        openFrontend()
+    }
 
     private fun recoverDraft(proxy: JavaScriptReplyProxy) {
         require(resumed) { "请返回前台后恢复录音" }
@@ -263,6 +285,7 @@ class MainActivity : Activity() {
         if (requestCode == 73) { fileChooser.receive(resultCode,data); return }
         if (requestCode == 72) {
             // onResume reloads only when connection settings changed, not for permission/vocabulary/cwd edits.
+            profileFallback.reset() // 设置页可能修复了连接，回退轮次重新计
             if (connection == configuredConnection()) reply?.let { send(it,state()) }
             return
         }
