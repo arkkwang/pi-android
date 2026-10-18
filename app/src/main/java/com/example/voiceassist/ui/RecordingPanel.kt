@@ -70,31 +70,29 @@ class RecordingPanel(private val context: Context, view: View, private val close
         pulse(listening)
         when {
             listening -> {
-                status.text = "正在听"
-                hint.text = "停顿 2 秒自动结束"
-                result.hint = "说出你想说的…"
-                cancel.contentDescription = "取消录音"
+                status.text = "听写中"
+                showHint("停顿 2 秒自动结束")
+                cancel.contentDescription = "关闭"
                 end.visibility = View.VISIBLE
                 end.isEnabled = true
             }
             text == RecordingController.PREPARING -> {
                 status.text = "准备中"
-                hint.text = "正在准备麦克风"
-                result.hint = "识别文字会显示在这里"
-                cancel.contentDescription = "取消录音"
+                showHint("")
+                cancel.contentDescription = "关闭"
                 progress.visibility = View.VISIBLE
             }
             text == RecordingController.TRANSCRIBING -> {
-                status.text = "正在识别"
-                hint.text = "录音已结束，正在生成文字"
-                result.hint = "正在识别…"
-                cancel.contentDescription = "取消识别"
+                status.text = "识别中"
+                showHint("")
+                result.hint = null
+                cancel.contentDescription = "关闭"
                 progress.visibility = View.VISIBLE
             }
             text == RecordingController.REFINING -> {
-                status.text = "正在整理"
-                hint.text = "原文已保留，也可以直接使用"
-                cancel.contentDescription = "取消整理"
+                status.text = "整理中"
+                showHint("")
+                cancel.contentDescription = "关闭"
                 original.visibility = View.VISIBLE
                 progress.visibility = View.VISIBLE
             }
@@ -108,8 +106,8 @@ class RecordingPanel(private val context: Context, view: View, private val close
         result.showTranscript(text)
         result.visibility = View.VISIBLE
         status.text = "识别完成"
-        hint.text = "填入输入框后可继续修改"
-        cancel.contentDescription = "取消，丢弃文字"
+        showHint("填入后可修改")
+        cancel.contentDescription = "关闭"
         reviewActions.visibility = View.VISIBLE
         send.isEnabled = true
         fill.isEnabled = true
@@ -123,8 +121,8 @@ class RecordingPanel(private val context: Context, view: View, private val close
     }
     fun showMessage(message: String, busy: Boolean = false) {
         hideActions()
-        status.text = if (busy) "正在发送" else "提示"
-        hint.text = message
+        status.text = if (busy) "发送中" else "提示"
+        showHint(message)
         result.visibility = if (result.text.isBlank()) View.GONE else View.VISIBLE
         progress.visibility = if (busy) View.VISIBLE else View.GONE
         cancel.contentDescription = "关闭"
@@ -132,10 +130,14 @@ class RecordingPanel(private val context: Context, view: View, private val close
     }
     fun hide() {
         review.cancel(); recorder?.cancel(); recorder = null
-        result.text = ""; target.text = ""; target.visibility = View.GONE
-        cancel.contentDescription = "取消录音"
+        result.text = ""; result.hint = "说出你想说的…"; target.text = ""; target.visibility = View.GONE
+        cancel.contentDescription = "关闭"
         hideActions()
         pulse(false)
+    }
+    private fun showHint(text: String) {
+        hint.text = text
+        hint.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
     }
     private fun hideActions() {
         end.isEnabled = false; send.isEnabled = false; fill.isEnabled = false

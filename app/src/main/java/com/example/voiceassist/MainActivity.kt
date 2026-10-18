@@ -42,7 +42,7 @@ class MainActivity : Activity() {
     private var composerLoading = false
     private var composerChecking = false
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val composerTimeout = Runnable { failComposer("输入框未就绪，本次未填入，请重新录音") }
+    private val composerTimeout = Runnable { failComposer("输入框未就绪，请重新录音") }
     private val profileFallback = ProfileFallback()
     private var loadStarted = 0L
     private fun configuredConnection() = SettingsStore.active(this)?.connection() ?: ConnectionConfig("","pi","")
@@ -104,9 +104,9 @@ class MainActivity : Activity() {
         sessionNavigation.request(intent.getStringExtra(EXTRA_TARGET_SESSION), profile)
     }
     override fun onPause() { resumed = false; super.onPause() }
-    override fun onStop() { if (composer != null) failComposer("页面已离开，本次未填入，请重新录音"); super.onStop() }
+    override fun onStop() { if (composer != null) failComposer("页面已离开，请重新录音"); super.onStop() }
     private fun fail(message: String, retryable: Boolean = true) {
-        if (composer != null) failComposer("页面未能打开，本次未填入，请重新录音")
+        if (composer != null) failComposer("页面未能打开，请重新录音")
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,48,24,24) }
         layout.addView(TextView(this).apply { text = message; textSize = 18f })
         layout.addView(Button(this).apply { text = "连接与权限设置"; minHeight = 48; setOnClickListener { startActivityForResult(Intent(this@MainActivity, SettingsActivity::class.java),72) } })
@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         setContentView(layout)
     }
     private fun openFrontend() {
-        if (composer?.connection?.let { it != configuredConnection() } == true) failComposer("连接已改变，本次未填入，请重新录音")
+        if (composer?.connection?.let { it != configuredConnection() } == true) failComposer("连接已变化，请重新录音")
         pageGeneration++; val generation = pageGeneration; reply = null
         sessionNavigation.beginAuthentication()
         fileChooser.cancel()
@@ -225,7 +225,7 @@ class MainActivity : Activity() {
     private fun loadComposer(view: WebView) {
         val content = composer ?: return
         if (content.connection != configuredConnection()) {
-            failComposer("连接已改变，本次未填入，请重新录音"); return
+            failComposer("连接已变化，请重新录音"); return
         }
         composerLoading = true; composerChecking = false; reply = null
         view.loadUrl(VoicePolicy.composerUrl(content.connection.url, content.cwd))
@@ -252,7 +252,7 @@ class MainActivity : Activity() {
 
     /** 当前 Profile 不可用（地址无效/连不上/登录失败）：按保存顺序自动试下一个，选中即成为 active。 */
     private fun fallbackOrFail(error: Throwable) {
-        if (composer != null) failComposer("原连接不可用，本次未填入，请重新录音")
+        if (composer != null) failComposer("原连接不可用，请重新录音")
         val active = SettingsStore.active(this)
         val next = profileFallback.next(SettingsStore.profiles(this), active?.id.orEmpty())
         if (next == null) {
@@ -282,7 +282,7 @@ class MainActivity : Activity() {
             "composerNavigation" -> {
                 if (composer != null && composerChecking && j.optString("token") == composerToken) {
                     if (j.optBoolean("allowed")) web?.let(::loadComposer)
-                    else failComposer("当前网页有未发送内容或正在提交，本次未填入，请处理后重新录音")
+                    else failComposer("页面有内容未发送完，请重新录音")
                 }
             }
             "notify" -> Toast.makeText(this,field(j,"message",500),Toast.LENGTH_LONG).show()
@@ -306,7 +306,7 @@ class MainActivity : Activity() {
             }
             "startRecording" -> {
                 require(resumed && !recording) { "录音已开始或页面不在前台" }
-                require(!CaptureDelivery.shared.isSending) { "上一条仍在提交，请稍后再录音" }
+                require(!CaptureDelivery.shared.isSending) { "上一条还在提交，请稍等" }
                 val route = field(j,"route",16384)
                 recordingConnection = connection
                 recordingPage = documentGeneration

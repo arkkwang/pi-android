@@ -39,18 +39,18 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
         ptt = args?.getBoolean("ptt") == true
         if (delivery.isSending) {
             waitingForSubmission = true
-            panel.showMessage("上一条仍在提交，请稍后再录音。关闭窗口不会撤销已提交的请求。")
+            panel.showMessage("上一条还在提交，请稍等")
             return
         }
         val bound = SettingsStore.active(context)
         profile = bound
         if (bound == null) {
-            panel.showMessage("请先打开 App 设置连接，再开始录音")
+            panel.showMessage("请先在 App 配置连接")
             return
         }
         cwd = SettingsStore.targetCwd(context, bound).ifBlank { bound.cwd }
         if (cwd.isBlank()) {
-            panel.showMessage("请先在 App 选择项目，再开始录音")
+            panel.showMessage("请先在 App 选择项目")
             return
         }
         if (ptt && !AssistantService.pttHeld) panel.showMessage("按键已松开，未开始录音")
@@ -58,11 +58,11 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
     }
     private fun fillComposer(profile: ServerProfile, cwd: String, text: String) {
         if (SettingsStore.active(context)?.connection() != profile.connection()) {
-            panel.showMessage("连接已改变，本次未填入，请重新录音")
+            panel.showMessage("连接已变化，请重新录音")
             return
         }
         val token = runCatching { ComposerHandoff.offer(profile.connection(), cwd, text) }.getOrElse {
-            panel.showMessage("文字过长，无法填入，请缩短后重新录音")
+            panel.showMessage("文字过长，无法填入")
             return
         }
         runCatching {
@@ -80,7 +80,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
             showCompleted(it.message ?: "本次未提交")
             return
         }
-        panel.showMessage("正在新建对话…关闭窗口不会撤销提交", busy = true)
+        panel.showMessage("正在新建对话…", busy = true)
         val app = context.applicationContext
         Thread {
             val outcome = delivery.deliver(app, attempt)
@@ -95,7 +95,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
                             openSession(outcome.sessionId, profile)
                             finish()
                         } else if (visible && (currentCard || waitingForSubmission)) {
-                            showCompleted(notice + "，可从原 Profile 的会话列表查看")
+                            showCompleted(notice + "，可在会话列表查看")
                         }
                     }
                     is CaptureDelivery.Result.Failed -> {

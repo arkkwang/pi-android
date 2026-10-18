@@ -27,7 +27,7 @@ internal class CaptureDelivery(
         require(cwd.isNotBlank()) { "未设置工作目录，本次未发送" }
         require(text.isNotBlank()) { "没有识别到文字，本次未发送" }
         val attempt = Attempt(profile, text, cwd)
-        check(active.compareAndSet(null, attempt)) { "上一条仍在提交，请稍后再录音" }
+        check(active.compareAndSet(null, attempt)) { "上一条还在提交，请稍等" }
         return attempt
     }
 

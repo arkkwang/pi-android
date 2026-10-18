@@ -17,7 +17,7 @@ class RecordingActivity : Activity() {
             finish()
         }
         if (savedInstanceState == null) panel.start("当前会话 · 发送会包含输入框已有内容")
-        else panel.showMessage("录音已中断，请关闭后重新录音")
+        else panel.showMessage("录音已中断，请重新录音")
     }
     override fun onStop() { panel.hide(); if (!isFinishing) finish(); super.onStop() }
     override fun onDestroy() { panel.hide(); super.onDestroy() }
