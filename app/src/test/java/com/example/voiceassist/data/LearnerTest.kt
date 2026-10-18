@@ -19,8 +19,8 @@ class LearnerTest {
     }
 
     @Test fun hanziReplacedByKnownLatinBecomesMapping() {
-        val r = Learner.learn("三神很好用", "session很好用", tk, knownWords = setOf("session"))
-        assertEquals(listOf<Pair<String, String>>("三神很好用" to "session很好用"), r)
+        val r = Learner.learn("三神好用", "session好用", tk, knownWords = setOf("session"))
+        assertEquals(listOf<Pair<String, String>>("三神" to "session"), r)
     }
 
     @Test fun insertionLearnsNothing() {
@@ -29,16 +29,16 @@ class LearnerTest {
         assertTrue(r.isEmpty())
     }
 
-    @Test fun latinReplacementWithoutVocabUsesContext() {
-        // 目标词不在词库也信任修改，但保留上下文限制适用范围
-        val r = Learner.learn("三神很好用", "session很好用", tk)
-        assertEquals(listOf("三神很好用" to "session很好用"), r)
+    @Test fun latinReplacementLearnsWordMappingEvenWithoutVocab() {
+        // 拉丁新词与误识别串无音对应，同音不作为词级学习门槛（整词替换即学）
+        val r = Learner.learn("三神好用", "session好用", tk)
+        assertEquals(listOf("三神" to "session"), r)
     }
 
-    @Test fun paraphraseIsNotAGlobalWordMapping() {
-        // 非同音修改只在原短句中生效，不生成 你好→再见
+    @Test fun wholeWordRewriteIsLearnedAsWordMapping() {
+        // B 取舍：编辑即纠错，整词改写也学词级映射（设置页可删）
         val r = Learner.learn("你好好用", "再见好用", tk)
-        assertEquals(listOf("你好好用" to "再见好用"), r)
+        assertEquals(listOf("你好" to "再见"), r)
     }
 
     @Test fun identicalTextIsNoOp() {
@@ -57,11 +57,11 @@ class LearnerTest {
             Learner.learn("我们使用星合工具", "我们使用星河工具", tokenizer))
     }
 
-    @Test fun unknownEnglishCorrectionKeepsContextWithoutVocabGate() {
-        val r = Learner.learn("三神很好用", "session很好用", tk)
-        assertEquals(listOf("三神很好用" to "session很好用"), r)
-        assertEquals("session很好用", PinyinCorrector.correct("三神很好用", emptyList(), r).text)
-        assertEquals("三神是什么", PinyinCorrector.correct("三神是什么", emptyList(), r).text)
+    @Test fun unknownEnglishCorrectionGeneralizesAcrossContexts() {
+        val r = Learner.learn("三神好用", "session好用", tk)
+        assertEquals(listOf("三神" to "session"), r)
+        assertEquals("session好用", PinyinCorrector.correct("三神好用", emptyList(), r).text)
+        assertEquals("session是什么", PinyinCorrector.correct("三神是什么", emptyList(), r).text)
     }
 
     @Test fun isolatedCharacterIsNeverLearnedGlobally() {
@@ -72,9 +72,10 @@ class LearnerTest {
         assertEquals("这个功能很好用", PinyinCorrector.correct("这个功嫩很好用", emptyList(), r).text)
     }
 
-    @Test fun punctuationPreventsCrossSentenceFallback() {
+    @Test fun punctuationDoesNotBlockWordMapping() {
+        // 词级映射不依赖同句上下文证据，标点隔断只影响已废弃的整句兜底
         val r = Learner.learn("你好，好用", "再见，好用", tk)
-        assertTrue(r.isEmpty()) // 没有同句上下文，不建立全局语义替换
+        assertEquals(listOf("你好" to "再见"), r)
     }
 
     @Test fun multipleEditsAndRepeatedWordsStayAligned() {
@@ -96,11 +97,11 @@ class LearnerTest {
     @Test fun punctuationOnlyIsNotLearning() {
         assertTrue(Learner.learn("你好，好用", "你好。好用", tk).isEmpty())
     }
-    @Test fun factualEditIsOnlyAppliedInItsOriginalContext() {
+    @Test fun factualEditBecomesWordMapping() {
         val tokenizer = Tokenizer(setOf("我们", "周四", "开会"))
         val r = Learner.learn("我们周三开会", "我们周四开会", tokenizer)
-        assertEquals(listOf("我们周三开会" to "我们周四开会"), r)
-        assertEquals("周三休息", PinyinCorrector.correct("周三休息", emptyList(), r).text)
+        assertEquals(listOf("周三" to "周四"), r)
+        assertEquals("周四休息", PinyinCorrector.correct("周三休息", emptyList(), r).text)
     }
 
     @Test fun insertionsBeforeCorrectionDoNotShiftSourceCoordinates() {
@@ -115,14 +116,17 @@ class LearnerTest {
             Learner.learn("这个功能，那个功嫩", "这个功能，那个功能", tokenizer))
     }
 
-    @Test fun unrelatedBareReplacementDoesNotCreateAnUnscopedRule() {
-        assertTrue(Learner.learn("你好", "再见", tk).isEmpty())
-        assertTrue(Learner.learn("三神", "session", tk).isEmpty())
+    @Test fun bareReplacementLearnsWordMapping() {
+        // 整文就是一次替换：词元边界即证据，不再要求上下文
+        assertEquals(listOf("你好" to "再见"), Learner.learn("你好", "再见", tk))
+        assertEquals(listOf("三神" to "session"), Learner.learn("三神", "session", tk))
     }
-    @Test fun correctionAdjacentToInsertionKeepsContextRatherThanGuessing() {
+    @Test fun correctionAdjacentToInsertionExcludesInsertedWord() {
+        // 纠错与相邻插入合并进同一替换区时，分词对账识别出「确实」是纯插入并排除，
+        // 只学纠正词本身：功嫩→功能，而不是 功嫩→功能确实
         val tokenizer = Tokenizer(setOf("这个", "功能", "很好用", "确实"))
         val r = Learner.learn("这个功嫩很好用", "这个功能确实很好用", tokenizer)
-        assertEquals(listOf("这个功嫩很好用" to "这个功能确实很好用"), r)
+        assertEquals(listOf("功嫩" to "功能"), r)
     }
 
     @Test fun oovRunCorrectionIsTrimmedToTheChangedWord() {
@@ -153,5 +157,15 @@ class LearnerTest {
         // 改动落在词典词内时保留完整词映射，不裁成单字或碎片
         assertEquals(listOf("配制器" to "配置器"),
             Learner.learn("这个配制器很好用", "这个配置器很好用", Tokenizer(setOf("这个", "配制", "配置器", "很好用"))))
+    }
+
+    @Test fun realDeviceProperNounEditsLearnWordMappings() {
+        // 真机案例（learned.json 曾学成整句字面映射）：两个专有名词修改各自学成词级映射
+        val old = " 例如说我们现在需要考虑 AGENT 和拍GENT 以及 嘴巴分刺之类的东西"
+        val new = " 例如说我们现在需要考虑 AGENT 和Pi AGENT 以及 jieba之类的东西"
+        assertEquals(
+            listOf("拍GENT" to "Pi AGENT", "嘴巴分刺" to "jieba"),
+            Learner.learn(old, new, tk),
+        )
     }
 }

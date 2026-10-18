@@ -9,33 +9,30 @@ import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
 import com.example.voiceassist.VoiceTiming
-import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.example.voiceassist.data.HotwordStore
+import com.example.voiceassist.data.VocabMigration
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineQwen3AsrModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
 /**
- * 端侧语音识别引擎（进程级单例，见 [AsrEngine]）：sherpa-onnx + SenseVoice int8（中英为主）。
+ * 端侧语音识别引擎（进程级单例，见 [AsrEngine]）：sherpa-onnx + Qwen3-ASR-0.6B int8。
  *
- * - 模型直接从 APK assets 加载；助手服务/输入法创建时预热，用户触发时通常已就绪
- * - 麦克风 16kHz 单声道 PCM 采集
- * - 边录边出字：录音期间每 ~0.8s 解码刷新显示（[startListening] 的 onPartial），停止后出
- *   最终版（[stopListening]）
- * - 停顿分句：静音 ≥700ms 切一段，各段独立解码，段间以空格连接（[PauseSplitter]，按 100ms
- *   块 RMS 判定）；全程未切出段时退回整段解码，行为等同不分句
- * - 模型加载、部分解码、最终解码共用单线程，天然串行，无并发访问问题
- *
- * 所有回调都在后台线程触发，调用方需自行切到 UI 线程。
+ * - 模型内置 assets，自包含；助手服务/输入法创建时预热（冷启动加载约需数十秒）
+ * - 麦克风 16kHz 单声道 PCM 采集；录音中无实时文字，松手后整段解码（RTF ~0.3，数秒）
+ * - 热词：识别器级 context 偏置（[HotwordStore]），变更后后台重建识别器
+ * - 输出自带标点，直接进词库纠错
+ * - 防回显：极短音频不解码；热词表回显/模板词输出按空结果处理（[AsrHotwordLeakSanitizer]）
  */
-class VoiceEngine internal constructor(context: Context) {
+class VoiceEngine internal constructor(private val appContext: Context) {
 
-    private val appContext = context.applicationContext
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var recognizer: OfflineRecognizer? = null
+    @Volatile private var hotwords: String = ""
 
     private var record: AudioRecord? = null
     private var captureThread: Thread? = null
@@ -43,15 +40,12 @@ class VoiceEngine internal constructor(context: Context) {
     private val chunks = ArrayList<FloatArray>()
     private val sampleRate = 16000
 
-    // 停顿分句：capture 线程喂 RMS，解码线程读段区间并缓存已完成段的文本
+    // 边录边解：停顿检测 → 已完成段落派后台解码；每个音频块恰好属于一个段（连续无缝）
     private val splitter = PauseSplitter()
-    private val closedTexts = ArrayList<String>()
-    private val finalPunctuator = FinalPunctuator(appContext)
-
-    // 部分解码调度：保证同一时刻最多一个部分解码任务在队列里
-    private val partialPending = AtomicBoolean(false)
-    private var lastPartialAt = 0L
-    @Volatile private var session = 0 // 递增会话号，抑制过期部分解码回调
+    private class SegmentResult(val range: PauseSplitter.Range, @Volatile var text: String?)
+    private val segmentLock = Any()
+    private val segments = ArrayList<SegmentResult>()
+    @Volatile private var runId = 0
 
     val isListening: Boolean get() = capturing.get()
     val isModelReady: Boolean get() = recognizer != null
@@ -60,24 +54,13 @@ class VoiceEngine internal constructor(context: Context) {
     fun ensureRecognizer(onReady: () -> Unit, onError: (String) -> Unit) {
         executor.execute {
             try {
+                VocabMigration.run(appContext)
                 if (recognizer == null) {
                     val t0 = System.currentTimeMillis()
-                    val cfg = OfflineRecognizerConfig(
-                        featConfig = FeatureConfig(sampleRate = sampleRate, featureDim = 80),
-                        modelConfig = OfflineModelConfig(
-                            senseVoice = OfflineSenseVoiceModelConfig(
-                                model = "$MODEL_DIR/model.int8.onnx",
-                                // 空串 = 自动检测中英；固定中文可改 "zh"，英文 "en"
-                                language = "",
-                                useInverseTextNormalization = true,
-                            ),
-                            tokens = "$MODEL_DIR/tokens.txt",
-                            numThreads = 4,
-                            modelType = "sense-voice",
-                        ),
-                    )
-                    recognizer = OfflineRecognizer(appContext.assets, cfg)
-                    Log.i(TAG, "模型加载完成 ${System.currentTimeMillis() - t0}ms")
+                    hotwords = HotwordStore.asrHotwords(appContext)
+                    recognizer = OfflineRecognizer(appContext.assets, qwenConfig(hotwords))
+                    Log.i(TAG, "Qwen3-ASR 加载完成 ${System.currentTimeMillis() - t0}ms, " +
+                        "热词 ${countHotwords(hotwords)} 个")
                 }
                 onReady()
             } catch (t: Throwable) {
@@ -87,10 +70,39 @@ class VoiceEngine internal constructor(context: Context) {
         }
     }
 
-    /**
-     * 开始录音。onPartial 会在录音期间被多次调用（后台线程），内容为截至当前的全部文本；
-     * 停止后 [stopListening] 给出最终版。
-     */
+    /** 热词变更后重建识别器（后台）；未加载过则等首次预热自然带上最新热词。 */
+    fun refreshHotwords() {
+        executor.execute {
+            if (recognizer == null) return@execute
+            try {
+                val next = HotwordStore.asrHotwords(appContext)
+                if (next == hotwords) return@execute
+                val t0 = System.currentTimeMillis()
+                recognizer = OfflineRecognizer(appContext.assets, qwenConfig(next))
+                hotwords = next
+                Log.i(TAG, "热词更新，识别器已重建 ${System.currentTimeMillis() - t0}ms, " +
+                    "热词 ${countHotwords(next)} 个")
+            } catch (t: Throwable) {
+                Log.e(TAG, "热词重建失败，保留原识别器", t)
+            }
+        }
+    }
+
+    private fun qwenConfig(hotwords: String) = OfflineRecognizerConfig(
+        modelConfig = OfflineModelConfig(
+            qwen3Asr = OfflineQwen3AsrModelConfig(
+                convFrontend = "$MODEL_DIR/conv_frontend.onnx",
+                encoder = "$MODEL_DIR/encoder.int8.onnx",
+                decoder = "$MODEL_DIR/decoder.int8.onnx",
+                tokenizer = "$MODEL_DIR/tokenizer",
+                hotwords = hotwords,
+                maxNewTokens = 512,
+            ),
+            numThreads = 4,
+        ),
+    )
+
+    /** 开始录音。停顿闭合的段落会在后台预解码，[onPartial] 随段落完成陆续给出已解码文本。 */
     fun startListening(
         onStarted: () -> Unit,
         onPartial: (String) -> Unit,
@@ -124,10 +136,8 @@ class VoiceEngine internal constructor(context: Context) {
             return
         }
         synchronized(chunks) { chunks.clear() }
-        synchronized(splitter) { splitter.reset(); closedTexts.clear() }
-        lastPartialAt = 0L
-        session++
-        val mySession = session
+        splitter.reset()
+        synchronized(segmentLock) { segments.clear() }
         record = rec
         try {
             rec.startRecording()
@@ -155,83 +165,62 @@ class VoiceEngine internal constructor(context: Context) {
                 val f = FloatArray(n)
                 for (i in 0 until n) f[i] = buf[i] / 32768.0f
                 synchronized(chunks) { chunks.add(f) }
-                synchronized(splitter) { splitter.feed(rms(f)) }
-                maybeSubmitPartial(mySession, onPartial)
+                val level = rms(f)
+                val closed = synchronized(splitter) { splitter.feed(level); splitter.popClosed() }
+                for (r in closed) dispatchDecode(r, onPartial)
             }
         }.apply { name = "voice-capture" }.also { it.start() }
     }
 
-    /** 录音期间按 [PARTIAL_INTERVAL_MS] 节流提交增量解码，显示“说到哪出到哪”。 */
-    private fun maybeSubmitPartial(mySession: Int, onPartial: (String) -> Unit) {
-        val now = System.currentTimeMillis()
-        if (now - lastPartialAt < PARTIAL_INTERVAL_MS) return
-        if (!partialPending.compareAndSet(false, true)) return
-        lastPartialAt = now
-        val snapshot = synchronized(chunks) { ArrayList(chunks) }
-        if (snapshot.isEmpty()) {
-            partialPending.set(false)
-            return
-        }
-        executor.execute {
-            try {
-                val rec = recognizer ?: return@execute
-                if (mySession != session) return@execute // 会话已换代，丢弃过期部分结果
-                // 已关段只解码一次并缓存；进行中段每次重解，前缀直接复用
-                val pending = synchronized(splitter) {
-                    val cs = splitter.closed()
-                    if (cs.size > closedTexts.size) cs.drop(closedTexts.size) else emptyList()
-                }
-                for (r in pending) {
-                    val t = decodeRange(rec, snapshot, r)
-                    synchronized(splitter) { closedTexts.add(t) }
-                }
-                val open = synchronized(splitter) { splitter.openRange() }
-                    ?.let { decodeRange(rec, snapshot, it) }
-                    .orEmpty()
-                val prefix = synchronized(splitter) { closedTexts.joinToString(" ") }
-                // 全程未切出段（阈值不适应环境等）→ 退回整段解码，行为等同不分句
-                val text = when {
-                    prefix.isEmpty() && open.isEmpty() ->
-                        decodeRange(rec, snapshot, PauseSplitter.Range(0, snapshot.size))
-                    else -> joinSegments(listOf(prefix, open))
-                }
-                if (mySession == session && capturing.get() && text.isNotEmpty()) onPartial(text)
-            } catch (t: Throwable) {
-                Log.w(TAG, "部分解码失败: ${t.message}")
-            } finally {
-                partialPending.set(false)
-            }
-        }
-    }
-
-    /** 停止录音并整句解码出最终版（可能为空串）。 */
+    /** 停止录音并整段解码出最终版（可能为空串）。 */
     fun stopListening(onFinal: (String) -> Unit, onError: (String) -> Unit) {
         if (!capturing.get() && record == null) {
             onFinal("")
             return
         }
         stopCapture()
-        session++ // 使在途部分解码失效
         val snapshot = synchronized(chunks) {
             val c = ArrayList(chunks)
             chunks.clear()
             c
         }
+        val myRun = runId
         executor.execute {
             try {
                 val rec = recognizer
                 if (rec == null) {
-                    onError("识别器未初始化")
+                    onError("识别器初始化中，请稍后重试")
                     return@execute
                 }
                 val t0 = System.currentTimeMillis()
-                val ranges = synchronized(splitter) { splitter.finish() }
-                val texts = ArrayList<String>(synchronized(splitter) { closedTexts })
-                for (k in texts.size until ranges.size) texts += decodeRange(rec, snapshot, ranges[k])
-                val text = if (ranges.isEmpty()) decodeRange(rec, snapshot, PauseSplitter.Range(0, snapshot.size))
-                    else joinSegments(texts)
-                Log.i(TAG, "最终解码 ${System.currentTimeMillis() - t0}ms, ${snapshot.size * 100 / sampleRate}s 音频, ${ranges.size} 段")
-                onFinal(text)
+                val hotwordList = hotwords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val parts = synchronized(segmentLock) { segments.toList() }
+                // 已派段未出结果的（加载中/解码失败）在终稿补解；tail 只解最后未派部分
+                var tailStart = 0
+                val sb = ArrayList<String>(parts.size + 1)
+                for (p in parts) {
+                    val t = p.text ?: try {
+                        decodeClean(rec, snapshot.subList(p.range.start, p.range.end), hotwordList)
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "段终稿补解失败 ${p.range}", t)
+                        ""
+                    }
+                    if (t.isNotEmpty()) sb += t
+                    tailStart = maxOf(tailStart, p.range.end)
+                }
+                if (snapshot.size > tailStart) {
+                    val tail = decode(rec, snapshot.subList(tailStart, snapshot.size))
+                    if (tail.isNotEmpty()) sb += tail
+                }
+                var text = joinSegments(sb)
+                // 防回显：热词表回显/模板词输出按空结果处理
+                text = AsrHotwordLeakSanitizer.sanitize(
+                    text, hotwords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                )
+                VoiceTiming.mark("recording.decoded")
+                Log.i(TAG, "最终解码 ${System.currentTimeMillis() - t0}ms, " +
+                    "${snapshot.size / 10.0}s 音频, ${parts.size} 段(尾解 ${snapshot.size - tailStart} 块), ${text.length} 字")
+                if (myRun == runId) onFinal(text)
             } catch (t: Throwable) {
                 Log.e(TAG, "识别失败", t)
                 onError("识别失败：${t.message}")
@@ -239,15 +228,66 @@ class VoiceEngine internal constructor(context: Context) {
         }
     }
 
-    /** Called by RecordingController on this engine's worker after lexicon correction. */
-    internal fun punctuateFinal(text: String): String = finalPunctuator.restore(text)
+    /** 派解一个已完成段：拷贝音频块入队，解码完成后回填文本并推送 partial。 */
+    private fun dispatchDecode(range: PauseSplitter.Range, onPartial: (String) -> Unit) {
+        val audio = synchronized(chunks) { ArrayList(chunks.subList(range.start, range.end)) }
+        val seg = synchronized(segmentLock) { SegmentResult(range, null).also { segments.add(it) } }
+        val myRun = runId
+        val hotwordList = hotwords.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        executor.execute {
+            val rec = recognizer
+            val text = if (rec == null) null else try {
+                decodeClean(rec, audio, hotwordList)
+            } catch (t: Throwable) {
+                Log.w(TAG, "段解码失败，终稿时重试", t)
+                null
+            }
+            var partialText = ""
+            synchronized(segmentLock) {
+                if (runId == myRun) {
+                    seg.text = text
+                    partialText = joinSegments(segments.mapNotNull { it.text })
+                }
+            }
+            if (runId == myRun && partialText.isNotEmpty()) onPartial(partialText)
+        }
+    }
 
     fun cancelListening() {
-        session++
+        runId++
         stopCapture()
         synchronized(chunks) { chunks.clear() }
-        synchronized(splitter) { splitter.reset(); closedTexts.clear() }
+        splitter.reset()
+        synchronized(segmentLock) { segments.clear() }
     }
+
+    private fun decode(rec: OfflineRecognizer, chunks: List<FloatArray>): String {
+        val stream = rec.createStream()
+        for (c in chunks) stream.acceptWaveform(c, sampleRate)
+        rec.decode(stream)
+        val text = rec.getResult(stream).text.trim()
+        stream.release()
+        return text
+    }
+
+    /** 解码 + 分片级防回显：短段是热词表/模板词回显的高发场景，在每个分片上就过滤。 */
+    private fun decodeClean(
+        rec: OfflineRecognizer,
+        audio: List<FloatArray>,
+        hotwordList: List<String>,
+    ): String {
+        val text = decode(rec, audio)
+        if (text.isEmpty() || isTemplateEcho(text)) return ""
+        return AsrHotwordLeakSanitizer.sanitize(text, hotwordList)
+    }
+
+    private fun rms(f: FloatArray): Float {
+        var s = 0.0
+        for (v in f) s += v.toDouble() * v
+        return sqrt(s / f.size).toFloat()
+    }
+
+    private fun countHotwords(hotwords: String) = hotwords.split(",").count { it.isNotBlank() }
 
     private fun stopCapture() {
         val stopStarted = VoiceTiming.now()
@@ -261,29 +301,11 @@ class VoiceEngine internal constructor(context: Context) {
             r.release()
         }
         record = null
-        if (hadCapture) VoiceTiming.mark("capture.stopped",stopStarted)
-    }
-
-    /** 解码 [range] 指定的 chunk 区间，返回去空白后的文本。 */
-    private fun decodeRange(rec: OfflineRecognizer, chunks: List<FloatArray>, range: PauseSplitter.Range): String {
-        if (range.end <= range.start) return ""
-        val stream = rec.createStream()
-        for (k in range.start until minOf(range.end, chunks.size)) stream.acceptWaveform(chunks[k], sampleRate)
-        rec.decode(stream)
-        val text = rec.getResult(stream).text.trim()
-        stream.release()
-        return text
-    }
-
-    private fun rms(f: FloatArray): Float {
-        var s = 0.0
-        for (v in f) s += v.toDouble() * v
-        return sqrt(s / f.size).toFloat()
+        if (hadCapture) VoiceTiming.mark("capture.stopped", stopStarted)
     }
 
     companion object {
-        const val MODEL_DIR = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"
-        const val PARTIAL_INTERVAL_MS = 800L
+        const val MODEL_DIR = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
         private const val TAG = "VoiceAssist"
     }
 }

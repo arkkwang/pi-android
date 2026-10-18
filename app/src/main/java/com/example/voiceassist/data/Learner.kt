@@ -2,11 +2,13 @@ package com.example.voiceassist.data
 
 /**
  * 字符 diff 定位修改，以修改稿的词边界扩展映射；个人词库只辅助分词，不是学习门槛。
- * 同音/近音完整词可通用；其他可信修改只保存所在短句的字面映射，限制适用范围。
- * 不自动收集未修改的词，不产生单字全局规则。纯插入/删除不作为纠错学习。
+ * 整词替换（两侧 2..[MAX_WORD_CHARS] 字）一律学为词级映射：ASR 对专有名词的误识别
+ * （尤其拉丁词，如 拍GENT→Pi AGENT、嘴巴分刺→jieba）与正确写法常无音对应，同音门槛
+ * 会让词级学习永远落空。防误学靠词元边界、OOV 裁边与长度护栏；若措辞改稿也被学成
+ * 映射，设置页可删。不自动收集未修改的词，不产生单字全局规则。纯插入/删除不作为纠错学习。
  *
  * OOV 连续单字 run 会把改动扩成“伪词”（run 内未改动字两侧同音，同音判定必然通过），
- * 学出的 run 级映射离开原句就匹配不上。因此同音判定前先向内裁掉两侧与原文相同、
+ * 学出的 run 级映射离开原句就匹配不上。因此先向内裁掉两侧与原文相同、
  * 且落在 OOV run 里的边缘字（词典词边界保留，两侧保底 ≥2 字），
  * 让映射落在真正改动的字上，如“上部署→上布暑”裁成“部署→布暑”。
  */
@@ -14,6 +16,7 @@ object Learner {
     // 字符 LCS 的内存/时间为 O(n*m)，必须在分配矩阵前限制原文长度。
     const val MAX_CHARS = 2000
     private const val MAX_CONTEXT_CHARS = 80
+    private const val MAX_WORD_CHARS = 24
 
     private data class Edit(val oldStart: Int, val oldEnd: Int, val start: Int, val end: Int)
 
@@ -76,15 +79,28 @@ object Learner {
             if (e.oldStart == e.oldEnd || e.start == e.end) continue
             val touched = spans.filter { it.start < e.end && it.end > e.start }
             if (touched.isEmpty()) continue
-            val start = minOf(e.start, touched.first().start)
-            val end = maxOf(e.end, touched.last().end)
+            var start = minOf(e.start, touched.first().start)
+            var end = maxOf(e.end, touched.last().end)
+            // 相邻插入会与纠错合并进同一替换区（diff 合并相邻删改）：新侧词元数多于旧侧时，
+            // 完全落在替换区内的某端词元视为插入内容排除（纯插入本就不作为纠错学习）；
+            // 单词元替换不受此门影响（如 拍GENT→Pi AGENT、嘴巴分刺→jieba）。
+            if (touched.size > 1 &&
+                tokenizer.spans(oldText.substring(e.oldStart, e.oldEnd), knownWords).size <= touched.size - 1
+            ) {
+                val last = touched.last()
+                val first = touched.first()
+                if (last.start >= e.start && last.end <= e.end) end = last.start
+                else if (first.start >= e.start && first.end <= e.end) start = first.end
+            }
             val (wrongStart, wrongEnd) = trimOovEdges(start, end)
             val (wrong, right) = pair(wrongStart, wrongEnd)
-            if (PinyinCorrector.fuzzyHomophone(wrong, right)) {
+            // 整词替换即学词级；同音曾作门槛，但拉丁新词（Pi AGENT/jieba）与误识别串无音对应，
+            // 永远过不了，专有名词因此永远学不到。
+            if (wrong.length in 2..MAX_WORD_CHARS && right.length in 2..MAX_WORD_CHARS) {
                 mappings += wrong to right
                 continue
             }
-            // 不确定的词边界、英文新词或非同音编辑：保留完整短句，不泛化为局部替换。
+            // 超长替换不是词级修正：保留完整短句，不泛化为局部替换。
             var contextStart = start
             var contextEnd = end
             while (contextStart > 0 && !isBoundary(newText[contextStart - 1])) contextStart--

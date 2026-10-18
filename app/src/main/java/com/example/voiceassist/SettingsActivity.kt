@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.widget.*
+import com.example.voiceassist.asr.AsrEngine
 import com.example.voiceassist.data.*
 import com.example.voiceassist.net.ServerDirectories
 import com.example.voiceassist.net.CaptureDelivery
@@ -17,7 +18,7 @@ import java.util.concurrent.Executors
 class SettingsActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val mayChangeConnection get() = intent.getBooleanExtra("mayChangeConnection",true)
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); showSettings() }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); VocabMigration.run(this); showSettings() }
     private fun body(): LinearLayout {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(20),dp(20),dp(20),dp(32))
@@ -47,26 +48,80 @@ class SettingsActivity : Activity() {
                     2 -> startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
             }.show()
         }
-        body.button("个人词库") {
-            val words=EditText(this).apply { setText(VocabStore.load(this@SettingsActivity).joinToString("\n")); minLines=4 }
-            AlertDialog.Builder(this).setTitle("个人词库（每行一词；误写=词条 为强制映射）").setView(words).setNegativeButton("取消",null)
-                .setPositiveButton("保存") { _,_ -> VocabStore.save(this,words.text.lines()); toast("词库已保存") }.show()
-        }
-        body.button("自动学习（映射）") { showLearned() }
+        body.button("热词（识别偏置）") { showHotwords() }
+        body.button("映射（手动 + 自动学习）") { showMappings() }
     }
 
-    /** 自动学习映射：点按删除该条；清空后重新从零积累。 */
-    private fun showLearned() {
-        val maps=LearnedStore.mappings(this).sortedByDescending { it.count }
-        if (maps.isEmpty()) { toast("暂无自动学习映射，手改过的同音错词会出现在这里"); return }
-        val items=maps.map { "${it.wrong} → ${it.right} ×${it.count}" }
-        AlertDialog.Builder(this).setTitle("自动学习映射（点按删除该条）")
-            .setItems(items.toTypedArray()) { _, which ->
-                val m=maps[which]; LearnedStore.removeMapping(this,m.wrong,m.right); toast("已删除映射")
-                showLearned()
+    /** 热词列表：点按编辑（可删除、可添加），与映射一致的交互。 */
+    private fun showHotwords() {
+        val words = HotwordStore.load(this)
+        AlertDialog.Builder(this).setTitle("热词（点按编辑；识别时偏向这些词，同音错写自动纠正）")
+            .setItems(words.toTypedArray()) { _, which -> editHotwordDialog(words[which]) }
+            .setNeutralButton("添加热词") { _,_ -> editHotwordDialog("") }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun editHotwordDialog(original: String) {
+        val input = EditText(this).apply { setText(original); hint = "热词（如：jieba 分词）" }
+        val isNew = original.isEmpty()
+        AlertDialog.Builder(this).setTitle(if (isNew) "添加热词" else "编辑热词").setView(input)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("删除") { _,_ ->
+                if (!isNew) {
+                    HotwordStore.remove(this, original)
+                    AsrEngine.get(this).refreshHotwords()
+                }
+                showHotwords()
             }
-            .setPositiveButton("清空学习内容") { _,_ -> LearnedStore.clear(this); toast("已清空") }
-            .setNegativeButton("关闭",null).show()
+            .setPositiveButton("保存") { _,_ ->
+                val word = input.text.toString().trim()
+                if (word.isEmpty()) return@setPositiveButton
+                val current = HotwordStore.load(this).toMutableList()
+                val idx = current.indexOf(original)
+                if (!isNew && idx >= 0) current[idx] = word
+                else if (word !in current) current.add(word)
+                HotwordStore.save(this, current)
+                AsrEngine.get(this).refreshHotwords()
+                showHotwords()
+            }.show()
+    }
+
+    /** 映射列表：手动与自动学习统一展示为“误写 → 正确的词”，点按即可编辑或删除。 */
+    private fun showMappings() {
+        val rows = MappingStore.all(this).sortedByDescending { it.count }
+        AlertDialog.Builder(this).setTitle("映射（点按编辑；命中即替换，词条同时并入热词偏置）")
+            .setItems(rows.map { "${it.wrong} → ${it.right}" }.toTypedArray()) { _, which ->
+                editMappingDialog(rows[which].wrong, rows[which].right)
+            }
+            .setNeutralButton("添加映射") { _,_ -> editMappingDialog("", "") }
+            .setNegativeButton("关闭", null).show()
+    }
+
+    private fun editMappingDialog(wrongOriginal: String, rightOriginal: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(12), dp(20), 0)
+        }
+        box.addView(EditText(this).apply { setText(wrongOriginal); hint = "识别成的错写（如：嘴巴分刺）" })
+        box.addView(EditText(this).apply { setText(rightOriginal); hint = "正确的词（如：jieba）" })
+        val isNew = wrongOriginal.isEmpty() && rightOriginal.isEmpty()
+        AlertDialog.Builder(this).setTitle(if (isNew) "添加映射" else "编辑映射").setView(box)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("删除") { _,_ ->
+                if (!isNew) {
+                    MappingStore.remove(this, wrongOriginal, rightOriginal)
+                    AsrEngine.get(this).refreshHotwords()
+                }
+                showMappings()
+            }
+            .setPositiveButton("保存") { _,_ ->
+                val w = (box.getChildAt(0) as EditText).text.toString().trim()
+                val r = (box.getChildAt(1) as EditText).text.toString().trim()
+                if (w.isEmpty() || r.isEmpty()) return@setPositiveButton
+                if (!isNew) MappingStore.remove(this, wrongOriginal, rightOriginal)
+                MappingStore.put(this, w, r)
+                AsrEngine.get(this).refreshHotwords()
+                showMappings()
+            }.show()
     }
     private fun edit(existing: ServerProfile?) {
         val body=body(); val id=existing?.id ?: SettingsStore.newId()

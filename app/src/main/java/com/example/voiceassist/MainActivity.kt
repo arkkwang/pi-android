@@ -250,7 +250,7 @@ class MainActivity : Activity() {
             "rememberTarget" -> { require(resumed); SettingsStore.rememberTarget(this,Draft.field(j,"cwd",4096,true)) }
             "recoverDraft" -> recoverDraft(proxy)
             // 统一发送信号（overlay fetch 包装器识别 {type:"prompt"} 成功后上报）：
-            // 若消息源自注入的录音且文本已被手改，diff 学同音/近音映射
+            // 若消息源自注入的录音且文本已被手改，diff 学整词替换映射
             "sent" -> {
                 // A foreground submission may finish after onPause. Origin/profile/generation were checked by the listener.
                 val text = Draft.field(j, "text", 100000, true)

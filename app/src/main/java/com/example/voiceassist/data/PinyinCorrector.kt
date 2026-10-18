@@ -33,25 +33,23 @@ object PinyinCorrector {
     /** words：词库词条（不含映射行）；mappings：误写→词条。 */
     fun correct(
         text: String,
-        vocabLines: List<String>,
-        learnedMappings: List<Pair<String, String>> = emptyList(),
+        hotwords: List<String> = emptyList(),
+        mappings: List<Pair<String, String>>,
     ): Corrected {
         var out = text
         val applied = ArrayList<String>()
-        // 一次匹配原文，避免前一条规则的输出又被后一条改写。
-        // 手写映射优先；自动映射长上下文优先于其包含的短词。
-        val mappings = (VocabStore.explicitMappings(vocabLines) +
-            learnedMappings.sortedByDescending { it.first.length })
+        // 一次匹配原文，避免前一条规则的输出又被后一条改写；长误写优先命中。
+        val allMappings = mappings.sortedByDescending { it.first.length }
             .filter { (wrong, right) -> wrong.isNotEmpty() && wrong != right }
-        if (mappings.isNotEmpty()) {
-            val rx = Regex(mappings.joinToString("|") { Regex.escape(it.first) }, RegexOption.IGNORE_CASE)
+        if (allMappings.isNotEmpty()) {
+            val rx = Regex(allMappings.joinToString("|") { Regex.escape(it.first) }, RegexOption.IGNORE_CASE)
             out = rx.replace(out) { match ->
-                val (wrong, right) = mappings.first { it.first.equals(match.value, ignoreCase = true) }
+                val (wrong, right) = allMappings.first { it.first.equals(match.value, ignoreCase = true) }
                 applied += "$wrong→$right"
                 right
             }
         }
-        for (raw in VocabStore.words(vocabLines)) {
+        for (raw in hotwords) {
             val w = raw.trim()
             if (w.isEmpty() || w.startsWith("#") || w in out) continue
             val before = out
@@ -62,8 +60,8 @@ object PinyinCorrector {
         return Corrected(out, applied)
     }
 
-    /** 兼容旧调用：直接传词条列表。 */
-    fun correct(text: String, vocab: List<String>): Corrected = correct(text, vocabLines = vocab)
+    /** 兼容旧调用：直接传热词列表。 */
+    fun correct(text: String, hotwords: List<String>): Corrected = correct(text, hotwords, emptyList())
 
     /** 纯汉字词：在连续汉字串内做同音/近音窗口匹配替换。 */
     private fun tryReplaceByPinyin(text: String, word: String): String {
@@ -111,24 +109,6 @@ object PinyinCorrector {
         for (i in a.indices) {
             if (a[i] == b[i]) continue
             if (!fuzzySyllableEq(a[i], b[i]) || ++fuzzy > 1) return false
-        }
-        return true
-    }
-
-    /**
-     * 两个纯汉字串是否同音/近音（供编辑 diff 学习判定"改对的是同一个词"）：
-     * 等长 2..6 字，逐音节相等或模糊相等，模糊音节 ≤ 半数。
-     */
-    fun fuzzyHomophone(a: String, b: String): Boolean {
-        if (a == b || a.length != b.length || a.length !in 2..6) return false
-        if (a.any { !isHanziChar(it) } || b.any { !isHanziChar(it) }) return false
-        val sa = a.map { pinyinOfChar(it) ?: return false }
-        val sb = b.map { pinyinOfChar(it) ?: return false }
-        var fuzzy = 0
-        val limit = a.length / 2
-        for (i in a.indices) {
-            if (sa[i] == sb[i]) continue
-            if (!fuzzySyllableEq(sa[i], sb[i]) || ++fuzzy > limit) return false
         }
         return true
     }

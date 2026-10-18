@@ -16,3 +16,6 @@
 # 本地临时产物：Playwright MCP 会话记录与临时预览图
 .playwright-mcp/
 tools/*.tmp.png
+
+# ASR 模型体积过大不入库，本地放置后随 APK 打包
+app/src/main/assets/sherpa-onnx-*/

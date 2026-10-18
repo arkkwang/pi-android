@@ -6,8 +6,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 自动学习管线：编辑 diff 学习（网页 sent 消息携带 original 时）投递到这里，
- * 单线程后台执行（分词词典懒加载 + LearnedStore 读写），绝不阻塞主线程。
- * 只学映射：完整词纠错或带短句上下文的可信修改；不做分词学词。
+ * 单线程后台执行（分词词典懒加载 + MappingStore 读写），绝不阻塞主线程。
+ * 只学映射：整词替换，或超长替换的短句字面条件；不做分词学词。
  */
 object LearningPipeline {
 
@@ -20,10 +20,15 @@ object LearningPipeline {
         if (oldText.isBlank() || newText.isBlank() || oldText == newText) return
         if (oldText.length > MAX_TEXT_CHARS || newText.length > MAX_TEXT_CHARS) return
         io.execute {
+            VocabMigration.run(app)
             val tk = ensureTokenizer(app) ?: return@execute
-            val known = VocabStore.words(VocabStore.load(app)).toSet()
-            Learner.learn(oldText, newText, tk, known)
-                .forEach { (w, right) -> LearnedStore.recordMapping(app, w, right) }
+            val known = (HotwordStore.load(app) + MappingStore.rights(app)).toSet()
+            val learned = Learner.learn(oldText, newText, tk, known)
+            if (learned.isNotEmpty()) {
+                learned.forEach { (w, right) -> MappingStore.recordAuto(app, w, right) }
+                // 新映射自动并入热词，重建识别器生效
+                com.example.voiceassist.asr.AsrEngine.get(app).refreshHotwords()
+            }
         }
     }
 

@@ -19,7 +19,9 @@ import com.example.voiceassist.ACTION_PTT_UP
 import com.example.voiceassist.R
 import com.example.voiceassist.asr.AsrEngine
 import com.example.voiceassist.data.LearningPipeline
-import com.example.voiceassist.data.VocabStore
+import com.example.voiceassist.data.HotwordStore
+import com.example.voiceassist.data.MappingStore
+import com.example.voiceassist.data.PinyinCorrector
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.recording.RecordingController
 
@@ -119,7 +121,7 @@ class VoiceInputService : InputMethodService() {
 
     /** 文本直达焦点输入框；没有输入框就复制到剪贴板兜底。 */
     private fun deliver(raw: String) {
-        val fix = VocabStore.correct(this, raw)
+        val fix = PinyinCorrector.correct(raw, HotwordStore.load(this), MappingStore.pairs(this))
         when {
             fix.text.isEmpty() -> statusText?.setText(R.string.no_speech)
             else -> {

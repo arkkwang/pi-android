@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import com.example.voiceassist.asr.AsrEngine
-import com.example.voiceassist.data.VocabStore
+import com.example.voiceassist.data.HotwordStore
+import com.example.voiceassist.data.MappingStore
+import com.example.voiceassist.data.PinyinCorrector
 import com.example.voiceassist.VoiceTiming
 
 /** All lifecycle and generation changes run on main; late model/decode callbacks cannot restart capture. */
@@ -43,14 +45,13 @@ class RecordingController(context: Context, private val status: (String, Boolean
         engine.stopListening({ raw ->
             // Final decode callback runs on the engine worker: keep pinyin/lexicon work off the UI thread.
             val correctionStarted = VoiceTiming.now()
-            val corrected = runCatching { VocabStore.correct(ctx, raw).text }
+            val corrected = runCatching { PinyinCorrector.correct(raw, HotwordStore.load(ctx), MappingStore.pairs(ctx)).text }
             VoiceTiming.mark("recording.corrected",correctionStarted)
-            // Final-only local punctuation; failures keep the corrected text. Still on engine worker.
-            val finished = corrected.map { engine.punctuateFinal(it) }
+            // Qwen3 输出自带标点，词库纠错后直接交付。仍在 engine worker。
             main.post {
                 if (token != generation || !owns) return@post
                 VoiceTiming.mark("recording.final",started)
-                finished.fold(onSuccess = { text ->
+                corrected.fold(onSuccess = { text ->
                     release()
                     if (text.isBlank()) status("没有听到内容，请取消后重试", false) else final(text)
                 }, onFailure = { fail("词库纠错失败") })
