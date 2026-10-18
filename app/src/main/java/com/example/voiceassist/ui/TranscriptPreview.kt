@@ -12,7 +12,8 @@ fun TextView.showTranscript(value: String) {
         val observer = viewTreeObserver
         observer.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             override fun onPreDraw(): Boolean {
-                if (observer.isAlive) observer.removeOnPreDrawListener(this)
+                // Attaching the view can replace/merge its observer; remove from the current one.
+                viewTreeObserver.removeOnPreDrawListener(this)
                 val bottom = ((layout?.height ?: 0) - height + compoundPaddingTop + compoundPaddingBottom).coerceAtLeast(0)
                 scrollTo(0, bottom)
                 return true

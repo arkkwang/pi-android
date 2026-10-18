@@ -16,12 +16,21 @@ object VoicePolicy {
 
     /** Preserve unrelated options, but an explicit target replaces both old navigation parameters. */
     fun sessionUrl(base: String, sessionId: String): String {
-        origin(base)
         require(validSessionId(sessionId)) { "会话 ID 无效" }
+        return targetUrl(base, "session", sessionId)
+    }
+
+    fun composerUrl(base: String, cwd: String): String {
+        require(cwd.isNotBlank()) { "工作目录不能为空" }
+        return targetUrl(base, "cwd", cwd)
+    }
+
+    private fun targetUrl(base: String, key: String, value: String): String {
+        origin(base)
         val uri = URI(base)
         val query = uri.rawQuery.orEmpty().split('&').filter { part ->
             part.isNotEmpty() && java.net.URLDecoder.decode(part.substringBefore('='), "UTF-8") !in setOf("cwd", "session")
-        } + ("session=" + java.net.URLEncoder.encode(sessionId, "UTF-8"))
+        } + (key + "=" + java.net.URLEncoder.encode(value, "UTF-8"))
         return "${uri.scheme}://${uri.rawAuthority}${uri.rawPath.orEmpty().ifEmpty { "/" }}?${query.joinToString("&")}"
     }
 }

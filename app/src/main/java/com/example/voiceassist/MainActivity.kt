@@ -6,6 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.net.Uri
+import com.example.voiceassist.recording.CaptureReview
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.*
@@ -33,6 +37,12 @@ class MainActivity : Activity() {
     private var resumed = false
     private var connection: ConnectionConfig? = null
     private val sessionNavigation = SessionNavigation()
+    private var composer: ComposerHandoff.Content? = null
+    private var composerToken = ""
+    private var composerLoading = false
+    private var composerChecking = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val composerTimeout = Runnable { failComposer("输入框未就绪，本次未填入，请重新录音") }
     private val profileFallback = ProfileFallback()
     private var loadStarted = 0L
     private fun configuredConnection() = SettingsStore.active(this)?.connection() ?: ConnectionConfig("","pi","")
@@ -61,7 +71,7 @@ class MainActivity : Activity() {
         }
         else {
             // WebView 已创建不代表登录完成；Cookie 就绪前不能导航或消费目标。
-            web?.let { view -> sessionNavigation.takeReadySession(SettingsStore.activeId(this))?.let { id ->
+            if (composer == null) web?.let { view -> sessionNavigation.takeReadySession(SettingsStore.activeId(this))?.let { id ->
                 VoiceTiming.mark("main.resume.navigate " + id.take(8))
                 reply = null // Invalidate the old page bridge before navigation starts.
                 view.loadUrl(sessionUrl(id))
@@ -69,9 +79,20 @@ class MainActivity : Activity() {
                 intent.removeExtra(EXTRA_TARGET_PROFILE)
             } }
             reply?.let { send(it,state()) }
+            requestComposerNavigation()
         }
     }
     private fun acceptNavigationIntent(intent: Intent) {
+        intent.getStringExtra(EXTRA_COMPOSER_HANDOFF)?.let { token ->
+            intent.removeExtra(EXTRA_COMPOSER_HANDOFF)
+            composer = ComposerHandoff.take(token, configuredConnection())
+            composerToken = token
+            composerLoading = false; composerChecking = false
+            mainHandler.removeCallbacks(composerTimeout)
+            if (composer == null) Toast.makeText(this, "录音已失效或连接已改变，本次未填入", Toast.LENGTH_LONG).show()
+            else mainHandler.postDelayed(composerTimeout, 15000)
+            return
+        }
         if (!intent.hasExtra(EXTRA_TARGET_SESSION)) return
         val profile = intent.getStringExtra(EXTRA_TARGET_PROFILE) ?: SettingsStore.activeId(this)
         if (profile != SettingsStore.activeId(this)) {
@@ -83,7 +104,9 @@ class MainActivity : Activity() {
         sessionNavigation.request(intent.getStringExtra(EXTRA_TARGET_SESSION), profile)
     }
     override fun onPause() { resumed = false; super.onPause() }
+    override fun onStop() { if (composer != null) failComposer("页面已离开，本次未填入，请重新录音"); super.onStop() }
     private fun fail(message: String, retryable: Boolean = true) {
+        if (composer != null) failComposer("页面未能打开，本次未填入，请重新录音")
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,48,24,24) }
         layout.addView(TextView(this).apply { text = message; textSize = 18f })
         layout.addView(Button(this).apply { text = "连接与权限设置"; minHeight = 48; setOnClickListener { startActivityForResult(Intent(this@MainActivity, SettingsActivity::class.java),72) } })
@@ -92,6 +115,7 @@ class MainActivity : Activity() {
         setContentView(layout)
     }
     private fun openFrontend() {
+        if (composer?.connection?.let { it != configuredConnection() } == true) failComposer("连接已改变，本次未填入，请重新录音")
         pageGeneration++; val generation = pageGeneration; reply = null
         sessionNavigation.beginAuthentication()
         fileChooser.cancel()
@@ -159,6 +183,10 @@ class MainActivity : Activity() {
                         io.execute { manager.flush() }
                         setContentView(FrameLayout(this).apply { fitsSystemWindows = true; addView(view, FrameLayout.LayoutParams(-1,-1)) })
                         sessionNavigation.authenticationSucceeded()
+                        if (composer != null) {
+                            loadComposer(view)
+                            return
+                        }
                         val session = sessionNavigation.takeReadySession(config.profileId)
                         VoiceTiming.mark("main.initialLoad " + (session?.take(8) ?: "default"))
                         view.loadUrl(session?.let { VoicePolicy.sessionUrl(target, it) } ?: target)
@@ -187,10 +215,44 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun requestComposerNavigation() {
+        if (composer == null || composerLoading || composerChecking || !sessionNavigation.authenticated) return
+        val proxy = reply ?: return
+        composerChecking = true
+        if (!send(proxy, JSONObject().put("type", "prepareComposer").put("token", composerToken)))
+            failComposer("无法打开输入框，请重新录音")
+    }
+    private fun loadComposer(view: WebView) {
+        val content = composer ?: return
+        if (content.connection != configuredConnection()) {
+            failComposer("连接已改变，本次未填入，请重新录音"); return
+        }
+        composerLoading = true; composerChecking = false; reply = null
+        view.loadUrl(VoicePolicy.composerUrl(content.connection.url, content.cwd))
+    }
+    private fun failComposer(message: String) {
+        if (composer != null) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        composer = null; composerLoading = false; composerChecking = false
+        mainHandler.removeCallbacks(composerTimeout)
+        reply?.let { send(it, state()) }
+    }
+    private fun fillReadyComposer(j: JSONObject, proxy: JavaScriptReplyProxy) {
+        val content = composer ?: return
+        if (!composerLoading) return
+        val route = field(j, "route", 16384)
+        val uri = Uri.parse(route)
+        if (route != web?.url || uri.getQueryParameter("session") != null || uri.getQueryParameter("cwd") != content.cwd) return
+        composer = null; composerLoading = false
+        mainHandler.removeCallbacks(composerTimeout)
+        if (!send(proxy, JSONObject().put("type", "transcript").put("text", content.text)
+                .put("route", route).put("requireEmpty", true)))
+            Toast.makeText(this, "文字未能填入，请重新录音", Toast.LENGTH_LONG).show()
+    }
     private fun sessionUrl(sessionId: String) = VoicePolicy.sessionUrl(configuredConnection().url, sessionId)
 
     /** 当前 Profile 不可用（地址无效/连不上/登录失败）：按保存顺序自动试下一个，选中即成为 active。 */
     private fun fallbackOrFail(error: Throwable) {
+        if (composer != null) failComposer("原连接不可用，本次未填入，请重新录音")
         val active = SettingsStore.active(this)
         val next = profileFallback.next(SettingsStore.profiles(this), active?.id.orEmpty())
         if (next == null) {
@@ -215,7 +277,14 @@ class MainActivity : Activity() {
     private fun handle(j: JSONObject, proxy: JavaScriptReplyProxy) {
         require(connection == configuredConnection()) { "Profile 已改变，请重新连接" }
         when (j.getString("type")) {
-            "getState" -> send(proxy,state())
+            "getState" -> { send(proxy,state()); requestComposerNavigation() }
+            "composerReady" -> fillReadyComposer(j, proxy)
+            "composerNavigation" -> {
+                if (composer != null && composerChecking && j.optString("token") == composerToken) {
+                    if (j.optBoolean("allowed")) web?.let(::loadComposer)
+                    else failComposer("当前网页有未发送内容或正在提交，本次未填入，请处理后重新录音")
+                }
+            }
             "notify" -> Toast.makeText(this,field(j,"message",500),Toast.LENGTH_LONG).show()
             "openSettings" -> { require(resumed && !recording); startActivityForResult(Intent(this, SettingsActivity::class.java).putExtra("mayChangeConnection",j.optBoolean("mayChangeConnection",false)),72) }
             "rememberTarget" -> { require(resumed); SettingsStore.rememberTarget(this,field(j,"cwd",4096,true)) }
@@ -264,7 +333,8 @@ class MainActivity : Activity() {
                 val text = data?.getStringExtra(RecordingActivity.EXTRA_TRANSCRIPT)
                 val current = recordingConnection == configuredConnection() && recordingPage == documentGeneration
                 val delivered = current && !text.isNullOrBlank() && text.length <= 100000 && reply?.let {
-                    send(it, JSONObject().put("type", "transcript").put("text", text).put("route", recordingRoute))
+                    send(it, JSONObject().put("type", "transcript").put("text", text).put("route", recordingRoute)
+                        .put("submit", data?.getStringExtra(RecordingActivity.EXTRA_ACTION) == CaptureReview.Action.SEND.name))
                 } == true
                 if (!delivered) Toast.makeText(this, "录音文字未能填入原输入框，请重新录音", Toast.LENGTH_LONG).show()
             }
@@ -275,8 +345,9 @@ class MainActivity : Activity() {
         }
     }
     override fun onBackPressed() { if (web?.canGoBack() == true) web?.goBack() else super.onBackPressed() }
-    override fun onDestroy() { fileChooser.cancel(); VoiceTiming.mark("main.destroy"); pageGeneration++; reply = null; web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }; io.shutdown(); super.onDestroy() }
+    override fun onDestroy() { mainHandler.removeCallbacks(composerTimeout); composer = null; fileChooser.cancel(); VoiceTiming.mark("main.destroy"); pageGeneration++; reply = null; web?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }; io.shutdown(); super.onDestroy() }
     companion object {
+        const val EXTRA_COMPOSER_HANDOFF = "voice_composer_handoff"
         const val EXTRA_TARGET_SESSION = "voice_target_session"
         const val EXTRA_TARGET_PROFILE = "voice_target_profile"
     }

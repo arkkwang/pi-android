@@ -1,18 +1,25 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="24dp" android:background="@color/surface_app">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-        <!-- 72dp 容器为 56dp 圆球的 1.12 倍脉动留空间，避免被父布局矩形边界裁切。 -->
-        <FrameLayout android:layout_width="72dp" android:layout_height="72dp" android:importantForAccessibility="no">
-            <FrameLayout android:id="@+id/recording_orb" android:layout_width="56dp" android:layout_height="56dp" android:layout_gravity="center" android:background="@drawable/mic_orb" android:importantForAccessibility="no">
-                <ImageView android:layout_width="26dp" android:layout_height="26dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_mic" />
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_card_floating" android:clipToOutline="true" android:fillViewport="false">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+            <!-- 留出脉动空间；装饰图标不占用无障碍焦点。 -->
+            <FrameLayout android:layout_width="48dp" android:layout_height="48dp" android:importantForAccessibility="noHideDescendants">
+                <FrameLayout android:id="@+id/recording_orb" android:layout_width="36dp" android:layout_height="36dp" android:layout_gravity="center" android:background="@drawable/mic_orb">
+                    <ImageView android:layout_width="20dp" android:layout_height="20dp" android:layout_gravity="center" android:importantForAccessibility="no" android:src="@drawable/ic_mic" />
+                </FrameLayout>
             </FrameLayout>
-        </FrameLayout>
-        <TextView android:id="@+id/status_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:layout_marginStart="14dp" android:minHeight="48dp" android:gravity="center_vertical" android:text="准备中" android:textColor="@color/text_primary" android:textSize="20sp" />
-        <TextView android:id="@+id/time_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="@color/text_secondary" android:textSize="16sp" android:visibility="gone" />
+            <TextView android:id="@+id/status_text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:layout_weight="1" android:accessibilityLiveRegion="polite" android:text="准备中" android:textColor="@color/text_primary" android:textSize="20sp" android:textStyle="bold" />
+            <TextView android:id="@+id/time_text" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:textColor="@color/text_secondary" android:textSize="13sp" android:visibility="gone" />
+            <ImageButton android:id="@+id/close_button" android:layout_width="48dp" android:layout_height="48dp" android:layout_marginStart="4dp" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="取消录音" android:padding="14dp" android:src="@drawable/ic_capture_close" />
+        </LinearLayout>
+        <TextView android:id="@+id/capture_hint" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="正在准备麦克风" android:textColor="@color/text_secondary" android:textSize="14sp" />
+        <TextView android:id="@+id/capture_target" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:ellipsize="end" android:maxLines="2" android:textColor="@color/text_secondary" android:textSize="12sp" android:visibility="gone" />
+        <TextView android:id="@+id/result_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:background="@drawable/bg_capture_transcript" android:gravity="top" android:hint="说出你想说的…" android:lineSpacingExtra="5dp" android:maxLines="6" android:minHeight="136dp" android:padding="16dp" android:scrollbars="vertical" android:textColor="@color/text_primary" android:textColorHint="@color/text_secondary" android:textSize="19sp" />
+        <ProgressBar android:id="@+id/processing_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="12dp" android:importantForAccessibility="no" android:indeterminate="true" android:indeterminateTint="@color/accent_green" android:visibility="gone" />
+        <Button android:id="@+id/use_original_button" style="@style/CaptureTextButton" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end" android:layout_marginTop="8dp" android:text="使用原文" android:visibility="gone" />
+        <Button android:id="@+id/done_button" style="@style/CapturePrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:text="结束" android:visibility="gone" />
+        <LinearLayout android:id="@+id/capture_review_actions" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="20dp" android:orientation="horizontal" android:visibility="gone">
+            <Button android:id="@+id/fill_button" style="@style/CaptureSecondaryButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="12dp" android:layout_weight="1" android:text="填入" />
+            <Button android:id="@+id/send_button" style="@style/CapturePrimaryButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="发送" />
+        </LinearLayout>
     </LinearLayout>
-    <ProgressBar android:id="@+id/processing_progress" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp" android:indeterminate="true" android:visibility="gone" android:importantForAccessibility="no" />
-    <TextView android:id="@+id/result_text" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:minHeight="96dp" android:maxLines="6" android:scrollbars="vertical" android:textColor="@color/text_primary" android:textSize="20sp" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-        <Button android:id="@+id/close_button" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="取消" />
-        <Button android:id="@+id/done_button" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp" android:text="完成" android:enabled="false" />
-    </LinearLayout>
-</LinearLayout>
+</ScrollView>

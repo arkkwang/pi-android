@@ -7,7 +7,8 @@ internal class SessionNavigation {
     var pendingSession: String? = null
         private set
     private var profileId = ""
-    private var authenticated = false
+    var authenticated = false
+        private set
 
     fun request(value: String?, profile: String = "") {
         if (value != null && VoicePolicy.validSessionId(value)) {

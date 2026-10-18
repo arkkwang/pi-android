@@ -50,7 +50,8 @@ class RecordingController(context: Context, private val status: (String, Boolean
                         partial(text)
                     }
                 } },
-                { msg -> main.post { if (token == generation && owns) fail(msg) } })
+                { msg -> main.post { if (token == generation && owns) fail(msg) } },
+                { main.post { if (token == generation && owns && listening) done() } })
         } }, { msg -> main.post { if (token == generation && owns) fail(msg) } })
     }
     fun done() {

@@ -14,7 +14,7 @@
     Storage.prototype[method] = function(key, ...args) { return original.call(this, scopedKey(key), ...args); };
   }
   const TARGET = `voice-overlay:${profileId}:target:v1`;
-  const HINT = `voice-overlay:${profileId}:hint:v1`;
+  const HINT = `voice-overlay:${profileId}:hint:v2`;
   function dismissHint() {
     try { localStorage.setItem(HINT, '1'); } catch {}
     document.querySelector('[data-voice-hint]')?.remove();
@@ -32,12 +32,12 @@
       + 'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0">'
       + '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/>'
       + '<line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>'
-      + '<span>长按此输入框说话，松开后自动填入；点本条隐藏</span>';
+      + '<span>长按开始说话，停顿 2 秒自动结束，再选择发送或填入；点本条隐藏</span>';
     hint.onclick = dismissHint;
     editor.parentElement.insertBefore(hint, editor);
   }
   let transition = false, submitting = 0;
-  // 统一发送信号：录音只产文字进输入框，发送永远由用户在网页里显式确认；
+  // 统一发送信号：只有网页发送动作或录音面板的显式“发送”才能提交；
   // 同源 /api/agent/(new|:id) 请求体 {type:"prompt"} 且响应 2xx + JSON success:true 才算该消息已发出，上报 native 做自动学习。
   // source 是注入后的完整编辑基线，并绑定注入时的路由；发送时先认领（暂离，防止并发重复携带同一录音）；
   // 仅在业务确认成功时消费，失败保留供重试；主动清空/路由切换/新录音注入都推进 epoch 使旧快照不再复活。
@@ -156,6 +156,25 @@
     editor.style.height = 'auto'; editor.style.height = `${Math.min(editor.scrollHeight, 200)}px`;
     return true;
   }
+  // Pi Web 0.11.1 ChatInput's public Send control; keep its attachments/commands/session behavior.
+  const sendButton = editor => [...(editor?.closest('.chat-input-shell')?.querySelectorAll('button') || [])]
+    .find(button => ['Send', '发送', '傳送', '發送'].includes(button.getAttribute('aria-label')));
+  let pendingSubmit = false;
+  function submitTranscript(editor, route, expected) {
+    pendingSubmit = true;
+    // Let React apply the input event before using its existing click handler.
+    requestAnimationFrame(() => {
+      const button = sendButton(editor);
+      pendingSubmit = false;
+      if (transition || submitting || location.href !== route || input() !== editor || editor.value !== expected
+          || !button || button.matches(':disabled')) {
+        notify('当前无法发送，文字已填入，请在输入框检查后发送');
+        return;
+      }
+      held = false; // Explicit native Send is not the trailing click of the long-press gesture.
+      button.click();
+    });
+  }
   bridge.onmessage = event => {
     let value; try { value = JSON.parse(event.data); } catch { return; }
     if (value.type === 'error') {
@@ -166,11 +185,18 @@
       applyFooter();
       if (!target.cwd) target.cwd = localStorage.getItem(TARGET) || '';
       if (!target.cwd && typeof value.defaultCwd === 'string') target.cwd = value.defaultCwd;
+    } else if (value.type === 'prepareComposer' && typeof value.token === 'string') {
+      const allowed = canChangeConnection() && !pendingSubmit;
+      if (allowed) transition = true;
+      send({ type: 'composerNavigation', token: value.token, allowed });
     } else if (value.type === 'transcript' && typeof value.text === 'string' && value.text.trim()) {
       // Only the original composer receives this one-time result. No persistence or navigation.
-      if (value.route !== location.href || !injectText(value.text)) {
+      const editor = input();
+      if (value.route !== location.href || transition || pendingSubmit || !editor
+          || (value.requireEmpty && editor.value.trim()) || !injectText(value.text)) {
         notify('录音文字未能填入原输入框，请重新录音');
-      }
+      } else if (value.submit === true) submitTranscript(editor, value.route, editor.value);
+      else editor.focus();
     }
   };
 
@@ -245,7 +271,13 @@
   }, {passive:false});
   document.addEventListener('touchcancel',()=>{swipe=null;resetDrawer();});
 
+  let readyEditor = null, readyRoute = '';
   function inspect() {
+    const editor = input();
+    if (editor && (editor !== readyEditor || readyRoute !== location.href)) {
+      readyEditor = editor; readyRoute = location.href;
+      send({ type: 'composerReady', route: location.href });
+    }
     ensureHint();
     void syncTarget();
     // This is development tooling, not Pi Web UI. Keep full error dialogs available.

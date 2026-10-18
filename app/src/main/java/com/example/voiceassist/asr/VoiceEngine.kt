@@ -23,7 +23,7 @@ import kotlin.math.sqrt
  * 端侧语音识别引擎（进程级单例，见 [AsrEngine]）：sherpa-onnx + Qwen3-ASR-0.6B int8。
  *
  * - 模型由设置页下载到应用私有目录；助手服务/输入法创建时预热（冷启动加载约需数十秒）
- * - 麦克风 16kHz 单声道 PCM 采集；录音中无实时文字，松手后整段解码（RTF ~0.3，数秒）
+ * - 麦克风 16kHz 单声道 PCM 采集；700ms 静音切段回显，2s 静音通知控制器结束整次录音
  * - 热词：识别器级 context 偏置（[HotwordStore]），变更后后台重建识别器
  * - 输出自带标点，直接进词库纠错
  * - 防回显：极短音频不解码；热词表回显/模板词输出按空结果处理（[AsrHotwordLeakSanitizer]）
@@ -115,6 +115,7 @@ class VoiceEngine internal constructor(private val appContext: Context) {
         onStarted: () -> Unit,
         onPartial: (String) -> Unit,
         onError: (String) -> Unit,
+        onSpeechEnd: () -> Unit,
     ) {
         if (capturing.get()) { onError("麦克风正被占用"); return }
         val granted = appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -161,6 +162,7 @@ class VoiceEngine internal constructor(private val appContext: Context) {
         captureThread = Thread {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val buf = ShortArray(1600) // 100ms @16kHz
+            val endpoint = SpeechEndDetector(sampleRate)
             while (capturing.get()) {
                 val n = try { rec.read(buf, 0, buf.size) } catch (t: Exception) {
                     if (capturing.getAndSet(false)) onError("麦克风读取失败：${t.message}")
@@ -176,6 +178,7 @@ class VoiceEngine internal constructor(private val appContext: Context) {
                 val level = rms(f)
                 val closed = synchronized(splitter) { splitter.feed(level); splitter.popClosed() }
                 for (r in closed) dispatchDecode(r, onPartial)
+                if (endpoint.feed(level, n)) onSpeechEnd()
             }
         }.apply { name = "voice-capture" }.also { it.start() }
     }

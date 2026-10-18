@@ -1,6 +1,8 @@
 package com.example.voiceassist
 
 import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.Gravity
@@ -11,6 +13,7 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
     private val panel = ExternalCapturePanel(context, { finish() })
     override fun onCreateContentView(): View {
         window?.window?.setGravity(Gravity.BOTTOM)
+        window?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         return LayoutInflater.from(context).inflate(R.layout.session_voice_input, null).also { panel.bind(it) }
     }
     override fun onShow(args: Bundle?, showFlags: Int) {
