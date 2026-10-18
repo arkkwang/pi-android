@@ -57,11 +57,26 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:ellipsize="end"
                 android:maxLines="3"
+                android:scrollbars="vertical"
                 android:minHeight="26dp"
                 android:textColor="@color/text_primary"
                 android:textSize="17sp" />
         </LinearLayout>
     </LinearLayout>
+    <ProgressBar
+        android:id="@+id/ime_processing_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:indeterminate="true"
+        android:visibility="gone"
+        android:importantForAccessibility="no" />
+    <Button
+        android:id="@+id/ime_use_original"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:layout_gravity="end"
+        android:text="使用原文"
+        android:visibility="gone" />
 </LinearLayout>

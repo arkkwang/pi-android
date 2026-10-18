@@ -9,11 +9,13 @@ import android.view.*
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import android.text.method.ScrollingMovementMethod
 import com.example.voiceassist.data.*
 import com.example.voiceassist.net.CaptureDelivery
 import com.example.voiceassist.recording.RecordingController
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.ui.RecordTimer
+import com.example.voiceassist.ui.showTranscript
 
 /** Shared external capture card: assistant and AI-key shortcut use the same delivery rules. */
 class ExternalCapturePanel(private val context: Context, private val finish: () -> Unit,
@@ -26,6 +28,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
     private var close: Button? = null
     private var orb: View? = null
     private var timer: TextView? = null
+    private var progress: View? = null
     private var ptt = false
     private var generation = 0
     private var visible = false
@@ -34,7 +37,8 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
 
     fun bind(view: View) {
         status = view.findViewById(R.id.status_text)
-        result = view.findViewById(R.id.result_text)
+        result = view.findViewById<TextView>(R.id.result_text).apply { movementMethod = ScrollingMovementMethod() }
+        progress = view.findViewById(R.id.processing_progress)
         done = view.findViewById(R.id.done_button)
         close = view.findViewById<Button>(R.id.close_button).apply {
             setOnClickListener { recorder?.cancel(); finish() }
@@ -53,6 +57,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
         waitingForSubmission = false
         ptt = args?.getBoolean("ptt") == true
         result?.text = ""
+        progress?.visibility = View.GONE
         done?.apply { text = endLabel; isEnabled = false; setOnClickListener { recorder?.done() } }
         close?.text = "取消"
         if (delivery.isSending) {
@@ -72,14 +77,24 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
         }
         val cwd = SettingsStore.targetCwd(context, profile).ifBlank { profile.cwd }
         recorder = RecordingController(context,
-            { text, listening -> status?.text = text; done?.isEnabled = listening; setPulse(listening) },
-            { result?.text = it },
+            { text, listening ->
+                val refining = text == RecordingController.REFINING
+                status?.text = text
+                done?.apply {
+                    isEnabled = listening || refining
+                    this.text = if (refining) "使用原文并发送" else endLabel
+                    setOnClickListener { if (refining) recorder?.useOriginal() else recorder?.done() }
+                }
+                progress?.visibility = if (refining || text == RecordingController.TRANSCRIBING) View.VISIBLE else View.GONE
+                setPulse(listening)
+            },
+            { result?.showTranscript(it) },
             { text -> completeCapture(profile, cwd, text, token) })
         if (ptt && !AssistantService.pttHeld) status?.text = "按键已松开，未开始录音" else recorder?.start()
     }
 
     private fun completeCapture(profile: ServerProfile, cwd: String, text: String, token: Int) {
-        result?.text = text
+        result?.showTranscript(text)
         close?.text = "关闭"
         val attempt = runCatching { delivery.prepare(profile, text, cwd) }.getOrElse {
             showCompleted(it.message ?: "本次未提交")
@@ -114,6 +129,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
     }
 
     private fun showCompleted(message: String) {
+        progress?.visibility = View.GONE
         waitingForSubmission = false
         status?.text = message
         done?.apply { text = "关闭"; isEnabled = true; setOnClickListener { finish() } }

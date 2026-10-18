@@ -3,8 +3,11 @@
 
     <!-- 端侧录音使用麦克风，运行时由录音/设置入口申请 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- 发送转录结果到 Pi Web -->
+    <!-- 发送转录结果到 Pi Web，以及用户主动下载语音模型 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".VoiceAssistApplication"
@@ -36,6 +39,8 @@
             android:theme="@style/Theme.VoiceAssist.Recording" />
 
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".RefinementSettingsActivity" android:exported="false" />
+        <service android:name=".asr.ModelDownloadService" android:exported="false" android:foregroundServiceType="dataSync" />
         <activity android:name=".RecordingActivity" android:exported="false" android:theme="@style/Theme.VoiceAssist.Recording" />
 
         <!-- 声明本应用可成为“数字助手应用”：出现在 设置→默认应用→数字助手应用 列表中 -->

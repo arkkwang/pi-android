@@ -18,11 +18,9 @@ import com.example.voiceassist.ACTION_PTT_DOWN
 import com.example.voiceassist.ACTION_PTT_UP
 import com.example.voiceassist.R
 import com.example.voiceassist.asr.AsrEngine
-import com.example.voiceassist.data.LearningPipeline
-import com.example.voiceassist.data.HotwordStore
-import com.example.voiceassist.data.MappingStore
-import com.example.voiceassist.data.PinyinCorrector
 import com.example.voiceassist.ui.MicPulse
+import com.example.voiceassist.ui.showTranscript
+import android.text.method.ScrollingMovementMethod
 import com.example.voiceassist.recording.RecordingController
 
 /**
@@ -40,6 +38,8 @@ class VoiceInputService : InputMethodService() {
     private var statusText: TextView? = null
     private var partialText: TextView? = null
     private var orb: View? = null
+    private var progress: View? = null
+    private var useOriginal: View? = null
     private var recorder: RecordingController? = null
     private var recording = false
     private var preparing = false
@@ -68,7 +68,11 @@ class VoiceInputService : InputMethodService() {
     override fun onCreateInputView(): View {
         val view = LayoutInflater.from(this).inflate(R.layout.ime_bar, null)
         statusText = view.findViewById(R.id.ime_status)
-        partialText = view.findViewById(R.id.ime_text)
+        partialText = view.findViewById<TextView>(R.id.ime_text).apply { movementMethod = ScrollingMovementMethod() }
+        progress = view.findViewById(R.id.ime_processing_progress)
+        useOriginal = view.findViewById<View>(R.id.ime_use_original).also {
+            it.setOnClickListener { recorder?.useOriginal() }
+        }
         orb = view.findViewById<FrameLayout>(R.id.ime_orb).also {
             it.setOnClickListener { if (recording || preparing || transcribing) stopAndCommit() else startVoice() }
         }
@@ -87,6 +91,8 @@ class VoiceInputService : InputMethodService() {
         imeInputViewShown = false
         // 输入框失去焦点时若还在录音，静默收尾
         recorder?.cancel(); recording = false; preparing = false; transcribing = false
+        progress?.visibility = View.GONE
+        useOriginal?.visibility = View.GONE
     }
 
     private fun setIdleOrb() {
@@ -111,31 +117,36 @@ class VoiceInputService : InputMethodService() {
             statusText?.text = text
             recording = listening
             preparing = text == RecordingController.PREPARING
-            transcribing = text == RecordingController.TRANSCRIBING
+            val refining = text == RecordingController.REFINING
+            transcribing = text == RecordingController.TRANSCRIBING || refining
+            progress?.visibility = if (transcribing) View.VISIBLE else View.GONE
+            useOriginal?.visibility = if (refining) View.VISIBLE else View.GONE
             if (listening) setListeningOrb() else setIdleOrb()
-        }, { partialText?.text = it }, { text -> transcribing = false; deliver(text) })
+        }, { partialText?.showTranscript(it) }, { text ->
+            transcribing = false
+            progress?.visibility = View.GONE
+            useOriginal?.visibility = View.GONE
+            deliver(text)
+        })
         recorder?.start()
     }
 
     private fun stopAndCommit() { recorder?.done() }
 
     /** 文本直达焦点输入框；没有输入框就复制到剪贴板兜底。 */
-    private fun deliver(raw: String) {
-        val fix = PinyinCorrector.correct(raw, HotwordStore.load(this), MappingStore.pairs(this))
+    private fun deliver(text: String) {
+        // RecordingController already performed lexicon correction and optional refinement once.
         when {
-            fix.text.isEmpty() -> statusText?.setText(R.string.no_speech)
+            text.isEmpty() -> statusText?.setText(R.string.no_speech)
             else -> {
                 val ic = currentInputConnection
                 if (ic != null) {
-                    ic.commitText(fix.text, 1)
+                    ic.commitText(text, 1)
                     statusText?.setText(R.string.ime_done)
                 } else {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("voice", fix.text))
+                    cm.setPrimaryClip(ClipData.newPlainText("voice", text))
                     statusText?.setText(R.string.ime_copied)
-                }
-                if (fix.appliedWords.isNotEmpty()) {
-                    partialText?.text = getString(R.string.vocab_applied, fix.appliedWords.joinToString("、"))
                 }
             }
         }

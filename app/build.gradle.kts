@@ -22,8 +22,8 @@ android {
     }
 
     androidResources {
-        // ASR 与标点 ONNX 模型不压缩：避免 AssetManager 流式解压开销
-        noCompress += "onnx"
+        // Models are downloaded in settings. Exclude old local assets from every APK/AAB.
+        ignoreAssetsPatterns += listOf("sherpa-onnx-*", "*.onnx", "*.onnx.data")
     }
 
     compileOptions {

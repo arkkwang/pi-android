@@ -6,9 +6,11 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
+import android.text.method.ScrollingMovementMethod
 import com.example.voiceassist.recording.RecordingController
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.ui.RecordTimer
+import com.example.voiceassist.ui.showTranscript
 
 class RecordingActivity : Activity() {
     private lateinit var recorder: RecordingController
@@ -19,15 +21,22 @@ class RecordingActivity : Activity() {
         setContentView(R.layout.session_voice_input)
         val status = findViewById<TextView>(R.id.status_text)
         val done = findViewById<Button>(R.id.done_button)
+        val result = findViewById<TextView>(R.id.result_text).apply { movementMethod = ScrollingMovementMethod() }
+        val progress = findViewById<View>(R.id.processing_progress)
         orb = findViewById(R.id.recording_orb)
         timer = findViewById(R.id.time_text)
-        recorder = RecordingController(this, { text, listening -> status.text = text; done.isEnabled = listening;
-            setPulse(listening) },
-            { findViewById<TextView>(R.id.result_text).text = it }, { text ->
+        recorder = RecordingController(this, { text, listening ->
+            val refining = text == RecordingController.REFINING
+            status.text = text
+            done.isEnabled = listening || refining
+            done.text = if (refining) "使用原文" else "完成"
+            done.setOnClickListener { if (refining) recorder.useOriginal() else recorder.done() }
+            progress.visibility = if (refining || text == RecordingController.TRANSCRIBING) View.VISIBLE else View.GONE
+            setPulse(listening)
+        }, { result.showTranscript(it) }, { text ->
                 setResult(RESULT_OK, Intent().putExtra(EXTRA_TRANSCRIPT, text))
                 finish()
             })
-        done.setOnClickListener { recorder.done() }
         findViewById<Button>(R.id.close_button).setOnClickListener { recorder.cancel(); finish() }
         if (savedInstanceState == null) recorder.start() else status.text = "录音已中断，请重新录音"
     }

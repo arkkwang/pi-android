@@ -22,7 +22,7 @@ import kotlin.math.sqrt
 /**
  * 端侧语音识别引擎（进程级单例，见 [AsrEngine]）：sherpa-onnx + Qwen3-ASR-0.6B int8。
  *
- * - 模型内置 assets，自包含；助手服务/输入法创建时预热（冷启动加载约需数十秒）
+ * - 模型由设置页下载到应用私有目录；助手服务/输入法创建时预热（冷启动加载约需数十秒）
  * - 麦克风 16kHz 单声道 PCM 采集；录音中无实时文字，松手后整段解码（RTF ~0.3，数秒）
  * - 热词：识别器级 context 偏置（[HotwordStore]），变更后后台重建识别器
  * - 输出自带标点，直接进词库纠错
@@ -56,9 +56,13 @@ class VoiceEngine internal constructor(private val appContext: Context) {
             try {
                 VocabMigration.run(appContext)
                 if (recognizer == null) {
+                    if (!ModelDownloadService.store(appContext).isReady()) {
+                        onError("语音模型尚未下载，请打开设置 → 语音 → 离线语音模型")
+                        return@execute
+                    }
                     val t0 = System.currentTimeMillis()
                     hotwords = HotwordStore.asrHotwords(appContext)
-                    recognizer = OfflineRecognizer(appContext.assets, qwenConfig(hotwords))
+                    recognizer = OfflineRecognizer(config = qwenConfig(hotwords))
                     Log.i(TAG, "Qwen3-ASR 加载完成 ${System.currentTimeMillis() - t0}ms, " +
                         "热词 ${countHotwords(hotwords)} 个")
                 }
@@ -78,7 +82,9 @@ class VoiceEngine internal constructor(private val appContext: Context) {
                 val next = HotwordStore.asrHotwords(appContext)
                 if (next == hotwords) return@execute
                 val t0 = System.currentTimeMillis()
-                recognizer = OfflineRecognizer(appContext.assets, qwenConfig(next))
+                val previous = recognizer
+                recognizer = OfflineRecognizer(config = qwenConfig(next))
+                previous?.release()
                 hotwords = next
                 Log.i(TAG, "热词更新，识别器已重建 ${System.currentTimeMillis() - t0}ms, " +
                     "热词 ${countHotwords(next)} 个")
@@ -91,16 +97,18 @@ class VoiceEngine internal constructor(private val appContext: Context) {
     private fun qwenConfig(hotwords: String) = OfflineRecognizerConfig(
         modelConfig = OfflineModelConfig(
             qwen3Asr = OfflineQwen3AsrModelConfig(
-                convFrontend = "$MODEL_DIR/conv_frontend.onnx",
-                encoder = "$MODEL_DIR/encoder.int8.onnx",
-                decoder = "$MODEL_DIR/decoder.int8.onnx",
-                tokenizer = "$MODEL_DIR/tokenizer",
+                convFrontend = "${modelDirectory}/conv_frontend.onnx",
+                encoder = "${modelDirectory}/encoder.int8.onnx",
+                decoder = "${modelDirectory}/decoder.int8.onnx",
+                tokenizer = "${modelDirectory}/tokenizer",
                 hotwords = hotwords,
                 maxNewTokens = 512,
             ),
             numThreads = 4,
         ),
     )
+
+    private val modelDirectory: String get() = ModelDownloadService.store(appContext).directory.absolutePath
 
     /** 开始录音。停顿闭合的段落会在后台预解码，[onPartial] 随段落完成陆续给出已解码文本。 */
     fun startListening(
@@ -305,7 +313,6 @@ class VoiceEngine internal constructor(private val appContext: Context) {
     }
 
     companion object {
-        const val MODEL_DIR = "sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"
         private const val TAG = "VoiceAssist"
     }
 }

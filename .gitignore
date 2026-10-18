@@ -17,5 +17,5 @@
 .playwright-mcp/
 tools/*.tmp.png
 
-# ASR 模型体积过大不入库，本地放置后随 APK 打包
+# 兼容旧本地模型目录；模型现在由设置页下载，构建也会排除这些文件
 app/src/main/assets/sherpa-onnx-*/
