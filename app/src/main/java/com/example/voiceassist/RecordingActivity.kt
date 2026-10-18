@@ -1,15 +1,14 @@
 package com.example.voiceassist
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
-import com.example.voiceassist.data.*
 import com.example.voiceassist.recording.RecordingController
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.ui.RecordTimer
-import com.example.voiceassist.ui.TranscriptRecovery
 
 class RecordingActivity : Activity() {
     private lateinit var recorder: RecordingController
@@ -22,21 +21,11 @@ class RecordingActivity : Activity() {
         val done = findViewById<Button>(R.id.done_button)
         orb = findViewById(R.id.recording_orb)
         timer = findViewById(R.id.time_text)
-        val profileId = intent.getStringExtra("profileId") ?: SettingsStore.activeId(this)
-        val owner = SettingsStore.profiles(this).firstOrNull { it.id == profileId }?.connection()
-        val cwd = intent.getStringExtra("cwd") ?: SettingsStore.cwd(this)
-        val sessionId = intent.getStringExtra("sessionId")
         recorder = RecordingController(this, { text, listening -> status.text = text; done.isEnabled = listening;
             setPulse(listening) },
             { findViewById<TextView>(R.id.result_text).text = it }, { text ->
-                runCatching {
-                    check(owner != null && SettingsStore.profiles(this).any { it.connection() == owner }) { "原 Profile 已删除或连接已修改，请复制文字保存" }
-                    DraftStore.completeCapture(this,text,cwd,sessionId,profileId)
-                }.onSuccess { setResult(RESULT_OK); finish() }.onFailure {
-                    findViewById<Button>(R.id.close_button).text = "关闭"
-                    TranscriptRecovery.offerCopy(this, status, findViewById(R.id.result_text), done, text,
-                        it.message ?: "草稿保存失败，请复制文字保存")
-                }
+                setResult(RESULT_OK, Intent().putExtra(EXTRA_TRANSCRIPT, text))
+                finish()
             })
         done.setOnClickListener { recorder.done() }
         findViewById<Button>(R.id.close_button).setOnClickListener { recorder.cancel(); finish() }
@@ -49,4 +38,5 @@ class RecordingActivity : Activity() {
     }
     override fun onStop() { recorder.cancel(); super.onStop() }
     override fun onDestroy() { recorder.cancel(); MicPulse.stop(orb); RecordTimer.stop(timer); super.onDestroy() }
+    companion object { const val EXTRA_TRANSCRIPT = "transcript" }
 }

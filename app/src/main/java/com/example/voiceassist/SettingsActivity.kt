@@ -152,7 +152,7 @@ class SettingsActivity : Activity() {
             }.onFailure { toast("请先填写有效地址和密码") }
         }
         body.button("不设置默认目录") { cwd.setText("") }
-        body.label("HTTP 仅用于可信局域网。目录列表只读，不创建目录。修改地址或密码会清空默认目录与记忆目标，请重新选择；有录音草稿时不能修改连接。")
+        body.label("HTTP 仅用于可信局域网。目录列表只读，不创建目录。修改地址或密码会清空默认目录与记忆目标，请重新选择。")
         fun save(activate: Boolean) {
             runCatching {
                 // 空名 Profile 在列表里是无字可点的空白按钮，保存前拦截
@@ -178,7 +178,7 @@ class SettingsActivity : Activity() {
                 setOnClickListener {
                     if(existing.id == SettingsStore.activeId(this@SettingsActivity) && !mayChangeConnection) { this@SettingsActivity.toast("请先返回网页处理未发送内容，再删除当前 Profile"); return@setOnClickListener }
                     val inFlight = if (CaptureDelivery.shared.isSending(existing.id)) " 此连接有请求正在提交，删除不会撤销服务器请求。" else ""
-                    AlertDialog.Builder(this@SettingsActivity).setTitle("删除 ${existing.name}？").setMessage("删除此连接、默认目录和本地录音草稿；不删除服务器上的会话。当前 Profile 删除后会切换到剩余的第一个。" + inFlight)
+                    AlertDialog.Builder(this@SettingsActivity).setTitle("删除 ${existing.name}？").setMessage("删除此连接和默认目录；不删除服务器上的会话。当前 Profile 删除后会切换到剩余的第一个。" + inFlight)
                         .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
                             runCatching { SettingsStore.delete(this@SettingsActivity,existing.id) }.onSuccess { showSettings() }.onFailure { this@SettingsActivity.toast("删除失败") }
                         }.show()

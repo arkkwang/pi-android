@@ -24,5 +24,4 @@ object VoicePolicy {
         } + ("session=" + java.net.URLEncoder.encode(sessionId, "UTF-8"))
         return "${uri.scheme}://${uri.rawAuthority}${uri.rawPath.orEmpty().ifEmpty { "/" }}?${query.joinToString("&")}"
     }
-    fun mode(value: String): String = value.also { require(it == "append" || it == "replace") { "草稿模式无效" } }
 }

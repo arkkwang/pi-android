@@ -27,7 +27,6 @@ object SettingsStore {
         val all = profiles(c).toMutableList(); val index = all.indexOfFirst { it.id == profile.id }
         val previous = all.getOrNull(index)
         val changed = previous != null && previous.connection() != profile.connection()
-        require(!changed || DraftStore.load(c,profile.id) == null) { "当前 Profile 有录音草稿，请先恢复并处理，再修改连接" }
         // A changed endpoint/credential is a new security scope, including same-origin browser storage.
         val saved = if(changed) profile.copy(id = newId()) else profile
         if (index < 0) all.add(saved) else all[index] = saved
@@ -53,6 +52,5 @@ object SettingsStore {
         val edit=prefs(c).edit().putString("profiles",array.toString()).remove("target:$id")
         if(activeId(c) == id) edit.putString("active",remaining.firstOrNull()?.id.orEmpty())
         check(edit.commit()) { "删除失败" }
-        DraftStore.load(c,id)?.let { DraftStore.clear(c,it.id,id) }
     }
 }

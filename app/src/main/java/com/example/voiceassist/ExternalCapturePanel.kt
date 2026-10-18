@@ -14,7 +14,6 @@ import com.example.voiceassist.net.CaptureDelivery
 import com.example.voiceassist.recording.RecordingController
 import com.example.voiceassist.ui.MicPulse
 import com.example.voiceassist.ui.RecordTimer
-import com.example.voiceassist.ui.TranscriptRecovery
 
 /** Shared external capture card: assistant and AI-key shortcut use the same delivery rules. */
 class ExternalCapturePanel(private val context: Context, private val finish: () -> Unit,
@@ -71,14 +70,6 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
             }
             return
         }
-        // This app intentionally has one recovery slot per profile, not a background send queue.
-        // Recover it before starting another capture rather than silently overwriting speech.
-        if (DraftStore.load(context, profile.id) != null) {
-            status?.text = "此 Profile 有待处理的录音，请先从侧栏恢复或核对发送结果"
-            done?.apply { text = "查看录音"; isEnabled = true; setOnClickListener { openDraft(profile); finish() } }
-            close?.text = "关闭"
-            return
-        }
         val cwd = SettingsStore.targetCwd(context, profile).ifBlank { profile.cwd }
         recorder = RecordingController(context,
             { text, listening -> status?.text = text; done?.isEnabled = listening; setPulse(listening) },
@@ -90,18 +81,8 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
     private fun completeCapture(profile: ServerProfile, cwd: String, text: String, token: Int) {
         result?.text = text
         close?.text = "关闭"
-        if (SettingsStore.profiles(context).none { it.connection() == profile.connection() }) {
-            offerCopy(text, "原 Profile 已删除或连接已修改，本次未发送；请复制文字保存")
-            return
-        }
-        if (cwd.isBlank()) {
-            runCatching { DraftStore.completeCapture(context, text, cwd, null, profile.id) }
-                .onSuccess { offerCopy(text, "未设置工作目录，本次未发送；已存草稿，选择项目后可从侧栏恢复") }
-                .onFailure { offerCopy(text, it.message ?: "草稿保存失败，请复制文字保存") }
-            return
-        }
-        val attempt = runCatching { delivery.prepare(context, profile, text, cwd) }.getOrElse {
-            offerCopy(text, it.message ?: "草稿保存失败，本次未提交；请复制文字保存")
+        val attempt = runCatching { delivery.prepare(profile, text, cwd) }.getOrElse {
+            showCompleted(it.message ?: "本次未提交")
             return
         }
         status?.text = "正在新建对话…关闭窗口不会撤销提交"
@@ -114,8 +95,7 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
                 val currentProfile = SettingsStore.active(context)?.connection() == profile.connection()
                 when (outcome) {
                     is CaptureDelivery.Result.Sent -> {
-                        val notice = if (outcome.localDraftCleared) "已发送到 ${profile.name}"
-                            else "已发送到 ${profile.name}，本地草稿清理失败，请勿重复发送"
+                        val notice = "已发送到 ${profile.name}"
                         Toast.makeText(app, notice, Toast.LENGTH_LONG).show()
                         if (currentCard && currentProfile) {
                             openSession(outcome.sessionId, profile)
@@ -124,15 +104,9 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
                             showCompleted(notice + "，可从原 Profile 的会话列表查看")
                         }
                     }
-                    is CaptureDelivery.Result.Retained -> {
+                    is CaptureDelivery.Result.Failed -> {
                         Toast.makeText(app, outcome.message, Toast.LENGTH_LONG).show()
-                        if (currentCard) offerCopy(text, outcome.message)
-                        else if (visible && waitingForSubmission) showCompleted(outcome.message)
-                        // Unknown outcomes are never pushed into a composer as a retry suggestion.
-                        if (currentCard && currentProfile && !outcome.unknown && DraftStore.load(context, profile.id) != null) {
-                            openDraft(profile)
-                            finish()
-                        }
+                        if (currentCard || (visible && waitingForSubmission)) showCompleted(outcome.message)
                     }
                 }
             }
@@ -144,22 +118,12 @@ class ExternalCapturePanel(private val context: Context, private val finish: () 
         status?.text = message
         done?.apply { text = "关闭"; isEnabled = true; setOnClickListener { finish() } }
     }
-    private fun offerCopy(text: String, message: String) {
-        val statusView = status ?: return
-        val resultView = result ?: return
-        val button = done ?: return
-        TranscriptRecovery.offerCopy(context, statusView, resultView, button, text, message)
-    }
     private fun setPulse(listening: Boolean) {
         orb?.apply {
             setBackgroundResource(if (listening) R.drawable.mic_orb_listening else R.drawable.mic_orb)
             if (listening) MicPulse.start(this) else MicPulse.stop(this)
         }
         timer?.let { if (listening) RecordTimer.start(it) else RecordTimer.stop(it) }
-    }
-    private fun openDraft(profile: ServerProfile) {
-        if (SettingsStore.active(context)?.connection() != profile.connection()) return
-        context.startActivity(MainActivity.draftIntent(context).putExtra(MainActivity.EXTRA_TARGET_PROFILE, profile.id))
     }
     private fun openSession(sessionId: String, profile: ServerProfile) {
         VoiceTiming.mark("assistant.openSession id=" + sessionId.take(8))

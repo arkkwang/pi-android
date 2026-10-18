@@ -29,40 +29,4 @@ class FrontendLifecycleTest {
         assertFalse(config.toString().contains("host"))
     }
 
-    @Test fun coldHandoffWaitsForBothResumeAndTrustedBridge() {
-        val handoff = DraftHandoff()
-        assertFalse(handoff.shouldDeliver(true, true))
-        handoff.request()
-        assertFalse(handoff.shouldDeliver(false, true))
-        assertFalse(handoff.shouldDeliver(true, false))
-        assertTrue(handoff.shouldDeliver(true, true))
-    }
-
-    @Test fun pendingHandoffCannotInjectAnotherProfilesDraft() {
-        val handoff = DraftHandoff()
-        handoff.request("a")
-        assertFalse(handoff.shouldDeliver(true, true, "b"))
-        assertTrue(handoff.shouldDeliver(true, true, "a"))
-        handoff.delivered()
-        assertFalse(handoff.shouldDeliver(true, true, "a"))
-    }
-
-    @Test fun warmHandoffDoesNotReplayOnEveryResume() {
-        val handoff = DraftHandoff()
-        handoff.request()
-        assertTrue(handoff.shouldDeliver(true, true))
-        handoff.delivered()
-        assertFalse(handoff.shouldDeliver(true, true))
-        handoff.request() // a later capture is a new explicit handoff
-        assertTrue(handoff.shouldDeliver(true, true))
-    }
-
-    @Test fun ReloadOrFailedDeliveryDoesNotDiscardPendingCapture() {
-        val handoff = DraftHandoff()
-        handoff.request()
-        assertFalse(handoff.shouldDeliver(true, false))
-        assertTrue(handoff.shouldDeliver(true, true))
-        // Only a successful post is acknowledged; otherwise next getState may retry delivery.
-        assertTrue(handoff.shouldDeliver(true, true))
-    }
 }

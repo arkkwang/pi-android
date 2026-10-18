@@ -25,9 +25,4 @@ class VoicePolicyTest {
             assertTrue(runCatching { VoicePolicy.sessionUrl("http://host", it) }.isFailure)
         }
     }
-    @Test fun persistedModesRemainReadable() {
-        assertEquals("append",VoicePolicy.mode("append"))
-        assertEquals("replace",VoicePolicy.mode("replace"))
-    }
-    @Test fun rejectUnknownMode() { assertTrue(runCatching { VoicePolicy.mode("send") }.isFailure) }
 }

@@ -23,11 +23,11 @@ const messages=[
  {role:'user',content:[{type:'text',text:'请整理语音助手的交互说明。'},{type:'image',source:{type:'base64',data:image,media_type:'image/png'}}],timestamp:now},
  assistant([{type:'thinking',thinking:'FIXTURE_THINKING：先检查现有流程。'},{type:'text',text:'准备读取并修改说明。'},{type:'toolCall',toolCallId:'tool-read',toolName:'read',input:{path:'notes.md'}}]),
  {role:'toolResult',toolCallId:'tool-read',toolName:'read',content:[{type:'text',text:'FIXTURE_READ_RESULT：现有录音交互说明'}],isError:false,timestamp:now},
- assistant([{type:'toolCall',toolCallId:'tool-edit',toolName:'edit',input:{path:'notes.md',oldText:'立即发送',newText:'确认草稿后发送'}}]),
- {role:'toolResult',toolCallId:'tool-edit',toolName:'edit',content:[{type:'text',text:'FIXTURE_EDIT_RESULT'}],details:{diff:'-1 立即发送\n+1 确认草稿后发送',firstChangedLine:1},isError:false,timestamp:now},
+ assistant([{type:'toolCall',toolCallId:'tool-edit',toolName:'edit',input:{path:'notes.md',oldText:'立即发送',newText:'编辑文字后发送'}}]),
+ {role:'toolResult',toolCallId:'tool-edit',toolName:'edit',content:[{type:'text',text:'FIXTURE_EDIT_RESULT'}],details:{diff:'-1 立即发送\n+1 编辑文字后发送',firstChangedLine:1},isError:false,timestamp:now},
  assistant([{type:'toolCall',toolCallId:'tool-error',toolName:'bash',input:{command:'fixture-command'}}]),
  {role:'toolResult',toolCallId:'tool-error',toolName:'bash',content:[{type:'text',text:'FIXTURE_ERROR：演示命令失败'}],isError:true,timestamp:now},
- assistant([{type:'text',text:'# 已整理\n\n**FIXTURE_FINAL**：先确认草稿，再执行任务。\n\n```js\nconst approved = true;\n```\n\n| 状态 | 下一步 |\n| --- | --- |\n| 草稿 | 确认 |'}])
+ assistant([{type:'text',text:'# 已整理\n\n**FIXTURE_FINAL**：先编辑文字，再执行任务。\n\n```js\nconst approved = true;\n```\n\n| 状态 | 下一步 |\n| --- | --- |\n| 输入 | 编辑 |'}])
 ];
 const session={id:sid,path:'fixture.jsonl',cwd,created:new Date(now).toISOString(),modified:new Date(now).toISOString(),messageCount:messages.length,firstMessage:'交互说明',name:'语音复用探针'};
 const historySessions=[session,...Array.from({length:999},(_,i)=>({...session,id:`history-${i}`,name:`FIXTURE_HISTORY_${String(i).padStart(4,'0')}`,firstMessage:'history fixture',messageCount:1}))];
@@ -36,12 +36,10 @@ const agentState=()=>({sessionId:sid,isStreaming:running,isPromptRunning:running
 await context.addInitScript(()=>{
  localStorage.setItem('pi-locale','zh-CN');
  window.__voiceStreams=[];
- window.__nativeCalls=[];window.__nativeDraft=null;
+ window.__nativeCalls=[];
  window.__nativeReply=data=>window.VoiceNative.onmessage?.({data:JSON.stringify(data)});
  window.VoiceNative={postMessage(raw){const msg=JSON.parse(raw);window.__nativeCalls.push(msg);queueMicrotask(()=>{
-  if(msg.type==='getState')window.__nativeReply({type:'state',draft:window.__nativeDraft,defaultCwd:'D:/voice-spike-fixture',recording:false,bridgeVersion:1});
-  if(msg.type==='saveDraft'){window.__nativeDraft=msg.draft;window.__nativeReply({type:'draftSaved',id:msg.draft.id});}
-  if(msg.type==='clearDraft'){window.__nativeDraft=null;window.__nativeReply({type:'draftCleared',id:msg.id});}
+  if(msg.type==='getState')window.__nativeReply({type:'state',defaultCwd:'D:/voice-spike-fixture',recording:false,bridgeVersion:1});
  });}};
  class FixtureEventSource {
   static CONNECTING=0;static OPEN=1;static CLOSED=2;
@@ -107,14 +105,11 @@ try {
  await page.waitForFunction(()=>window.__nativeCalls.some(c=>c.type==='startRecording'));
  assert.equal(await page.evaluate(()=>window.__nativeCalls.filter(c=>c.type==='startRecording').length),1,'Hold triggers one recording');
  const request=await page.evaluate(()=>window.__nativeCalls.find(c=>c.type==='startRecording'));
- assert.equal(request.sessionId,sid);assert.equal(request.cwd,cwd);assert.equal(request.mode,'replace');
- assert.equal(await page.evaluate(()=>window.__nativeCalls.filter(c=>c.type==='saveDraft').length),0,'Recording never waits for old draft save');
- await page.evaluate(({sid,cwd})=>window.__nativeReply({type:'draft',draft:{id:'capture-fresh-1',text:'FRESH_RECORDING',cwd,sessionId:sid,mode:'replace',autoSend:false}}),{sid,cwd});
+ assert.equal(request.route,await page.url());
+ await page.evaluate(()=>window.__nativeReply({type:'transcript',text:'FRESH_RECORDING',route:location.href}));
  await page.waitForFunction(()=>document.querySelector('textarea.chat-input-textarea')?.value==='EXISTING_TYPED\nFRESH_RECORDING');
- await page.evaluate(({sid,cwd})=>window.__nativeReply({type:'draft',draft:{id:'capture-fresh-1',text:'FRESH_RECORDING',cwd,sessionId:sid,mode:'replace',autoSend:false}}),{sid,cwd});
- assert.equal(await editor.inputValue(),'EXISTING_TYPED\nFRESH_RECORDING','Repeated delivery does not append twice');
- await page.evaluate(({sid,cwd})=>window.__nativeReply({type:'draft',draft:{id:'capture-fresh-2',text:'FRESH_RECORDING',cwd,sessionId:sid,mode:'replace',autoSend:false}}),{sid,cwd});
- assert.equal(await editor.inputValue(),'EXISTING_TYPED\nFRESH_RECORDING\nFRESH_RECORDING','New recording appends even when the words are identical');
+ await page.evaluate(()=>window.__nativeReply({type:'transcript',text:'SECOND_RECORDING',route:location.href}));
+ assert.equal(await editor.inputValue(),'EXISTING_TYPED\nFRESH_RECORDING\nSECOND_RECORDING','Each completed recording appends');
  await editor.fill('EDIT_AFTER_RECORDING');assert.equal(await editor.inputValue(),'EDIT_AFTER_RECORDING','Native transcription preserves React editing');
  assert.equal(calls.filter(c=>c.body?.type==='prompt').length,0,'In-app recording does not auto-send');
  // Gesture tests use a plain message-background hit target, away from buttons/code/input.
@@ -155,18 +150,9 @@ try {
  await swipe(220,110,120,110);await swipe(120,110,220,110);
  assert.equal(await page.locator('#session-sidebar').evaluate(e=>e.classList.contains('sidebar-open')),false,'Actually scrollable bar retains horizontal gestures');
  await page.evaluate(()=>document.getElementById('gesture-fixture').remove());
- // Snapshot recovery cannot grant automatic-send authorization.
- await page.evaluate(cwd=>window.__nativeReply({type:'state',defaultCwd:cwd,draft:{id:'stale',cwd,text:'OLD',mode:'replace',autoSend:true}}),cwd);
- assert.equal(calls.filter(c=>c.path==='/api/agent/new').length,0,'Old state does not create a session');
- const capture={id:'external-once',cwd,text:'EXTERNAL_FIRST_MESSAGE',mode:'replace',autoSend:true};
- await page.evaluate(capture=>{window.__nativeReply({type:'draft',draft:capture});window.__nativeReply({type:'draft',draft:capture});},capture);
- await page.waitForFunction(()=>new URLSearchParams(location.search).has('session'));
- await page.waitForTimeout(500);
- assert.equal(calls.filter(c=>c.path==='/api/agent/new'&&c.body?.message==='EXTERNAL_FIRST_MESSAGE').length,1,'Fresh external recording creates and sends exactly once');
- await page.reload();await editor.waitFor({state:'visible'});
- await page.evaluate(capture=>window.__nativeReply({type:'draft',draft:capture}),capture);
- await page.waitForTimeout(200);
- assert.equal(calls.filter(c=>c.path==='/api/agent/new'&&c.body?.message==='EXTERNAL_FIRST_MESSAGE').length,1,'Reload and repeated delivery never resend');
+ // External submission belongs to native code. The overlay never creates or restores a task.
+ assert.equal(calls.filter(c=>c.path==='/api/agent/new').length,0,'Transcription never creates a session');
+ assert.equal(await page.locator('[data-voice-recover]').count(),0,'No recovery controls');
  assert.equal(await page.evaluate(()=>[...document.querySelectorAll('nextjs-portal')].some(p=>[...p.shadowRoot.querySelectorAll('[data-next-badge]')].some(b=>b.getBoundingClientRect().width>0))),false,'No development badge hit target');
  await page.screenshot({path:output+'/original-ui.png'});
  assert.deepEqual(errors,[]);assert.deepEqual(unhandled,[]);

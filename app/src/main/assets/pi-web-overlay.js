@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   if (window.top !== window || window.__voiceOverlay || !window.VoiceNative) return;
-  window.__voiceOverlay = { version: 1, draftDelivery: '' };
+  window.__voiceOverlay = { version: 1 };
   const bridge = window.VoiceNative;
   const send = value => bridge.postMessage(JSON.stringify(value));
   const input = () => document.querySelector('textarea.chat-input-textarea');
@@ -13,7 +13,6 @@
     const original = Storage.prototype[method];
     Storage.prototype[method] = function(key, ...args) { return original.call(this, scopedKey(key), ...args); };
   }
-  const RESTORE = `voice-overlay:${profileId}:handoff:v1`;
   const TARGET = `voice-overlay:${profileId}:target:v1`;
   const HINT = `voice-overlay:${profileId}:hint:v1`;
   function dismissHint() {
@@ -108,7 +107,7 @@
     if (editor === input()) { source = null; sourceEpoch++; }
   }, true);
   function canChangeConnection() {
-    return !input()?.value && !submitting && !sessionStorage.getItem(RESTORE);
+    return !input()?.value && !submitting;
   }
   function openSettings() {
     const allowed = canChangeConnection();
@@ -138,59 +137,40 @@
     } else target = { cwd: target.cwd, sessionId: undefined };
     if (target.cwd && !transition) { localStorage.setItem(TARGET, target.cwd); send({ type: 'rememberTarget', cwd: target.cwd }); }
   }
-  const inserted = new Set();
-  function injectText(draft) {
-    if (inserted.has(draft.id)) return true;
+  function injectText(text) {
     const editor = input();
     if (!editor) return false;
     // Use the public DOM input contract, not React internals or a synthetic Send click.
     const before = editor.value;
     const separator = before && !/\s$/.test(before) ? '\n' : '';
-    const value = before + separator + draft.text;
+    const value = before + separator + text;
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, value);
     editor.dispatchEvent(new Event('input', { bubbles: true }));
-    inserted.add(draft.id);
     // 每次注入都推进 epoch：更早在途的 claim 失败后不得复活已被新认领取代的旧快照
     sourceEpoch++;
     // 同一路由仍有未认领基线：保留原基线并按实际分隔符追加本段，此前手改仍留在 diff 里可学习；
     // 基线已被认领、失效或绑定路由已变：以当前完整输入重建基线
     source = source && source.route === location.href
-      ? { baseline: source.baseline + separator + draft.text, route: location.href }
+      ? { baseline: source.baseline + separator + text, route: location.href }
       : { baseline: value, route: location.href };
     editor.style.height = 'auto'; editor.style.height = `${Math.min(editor.scrollHeight, 200)}px`;
     return true;
-  }
-  function showTranscript(draft) {
-    if (draft.sessionId && new URLSearchParams(location.search).get('session') !== draft.sessionId) {
-      sessionStorage.setItem(RESTORE, JSON.stringify(draft));
-      location.assign(`/?session=${encodeURIComponent(draft.sessionId)}`);
-      return;
-    }
-    if (injectText(draft)) { send({ type: 'clearDraft', id: draft.id }); return; }
-    sessionStorage.setItem(RESTORE, JSON.stringify(draft));
-    if (!new URLSearchParams(location.search).has('cwd') && draft.cwd) location.assign(`/?cwd=${encodeURIComponent(draft.cwd)}`);
   }
   bridge.onmessage = event => {
     let value; try { value = JSON.parse(event.data); } catch { return; }
     if (value.type === 'error') {
       notify(value.message || '操作未完成');
-    } else if (value.type === 'draftCleared') {
-      // 注入/送达后草稿已清：行随即隐藏，不残留死按钮
-      window.__voiceOverlay.hasDraft = false; window.__voiceOverlay.draftDelivery = ''; applyFooter();
     } else if (value.type === 'state') {
       transition = false;
       window.__voiceOverlay.profileName = value.profileName || '';
-      window.__voiceOverlay.hasDraft = Boolean(value.draft && typeof value.draft.text === 'string' && value.draft.text.trim());
-      // delivery:'unconfirmed' 表示发送未确认：恢复行仅换提示文案，点击仍走 native recoverDraft 确认流程
-      window.__voiceOverlay.draftDelivery = value.draft?.delivery === 'unconfirmed' ? 'unconfirmed' : '';
       applyFooter();
       if (!target.cwd) target.cwd = localStorage.getItem(TARGET) || '';
       if (!target.cwd && typeof value.defaultCwd === 'string') target.cwd = value.defaultCwd;
-      // A stored state is not a new capture. Never resurrect it or authorize a replay.
-    } else if (value.type === 'draft' && value.draft && typeof value.draft.text === 'string') {
-      const draft = value.draft;
-      if (!draft.text.trim()) return;
-      showTranscript(draft);
+    } else if (value.type === 'transcript' && typeof value.text === 'string' && value.text.trim()) {
+      // Only the original composer receives this one-time result. No persistence or navigation.
+      if (value.route !== location.href || !injectText(value.text)) {
+        notify('录音文字未能填入原输入框，请重新录音');
+      }
     }
   };
 
@@ -208,7 +188,7 @@
       if (transition) return;
       if (!target.cwd) { notify('请先选择项目'); return; }
       dismissHint(); // 用户已经发现手势，不再提示
-      send({ type: 'startRecording', cwd: target.cwd, sessionId: target.sessionId, mode: 'replace' });
+      send({ type: 'startRecording', route: location.href });
     }, 500);
   }, true);
   document.addEventListener('pointermove', event => { if (press && Math.hypot(event.clientX-press.x,event.clientY-press.y)>12) cancelPress(); }, true);
@@ -268,8 +248,6 @@
   function inspect() {
     ensureHint();
     void syncTarget();
-    const stored=sessionStorage.getItem(RESTORE);
-    if(stored){try{const value=JSON.parse(stored);if((!value.sessionId||value.sessionId===new URLSearchParams(location.search).get('session'))&&injectText(value)){sessionStorage.removeItem(RESTORE);send({type:'clearDraft',id:value.id});}}catch{}}
     // This is development tooling, not Pi Web UI. Keep full error dialogs available.
     document.querySelectorAll('nextjs-portal').forEach(portal=>{
       const root=portal.shadowRoot;if(!root||root.querySelector('[data-voice-badge-style]'))return;
@@ -279,16 +257,13 @@
     const panel=drawer();
     if(panel&&!panel.querySelector('[data-voice-settings]')){
       const session=document.createElement('button');session.dataset.voiceSession='';
-      // 与设置/恢复两行同为按钮默认居中，保持侧栏底部三行对齐一致
+      // 与设置行保持相同的按钮样式
       session.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
       session.onclick=()=>{const id=currentSessionId();if(id)send({type:'copySessionId',id});else notify('当前没有会话');};
       panel.append(session);
       const button=document.createElement('button');button.dataset.voiceSettings='';
       button.style.cssText='flex-shrink:0;min-height:44px;border:0;background:transparent;color:inherit;font:inherit';
       button.onclick=openSettings;panel.append(button);
-      const recover=document.createElement('button');recover.dataset.voiceRecover='';recover.textContent='有未发出的录音，点击填入输入框';
-      recover.style.cssText=button.style.cssText;
-      recover.onclick=()=>{ toggle()?.click(); send({type:'recoverDraft'}); };panel.append(recover);
       applyFooter();
     }
     updateSessionRow();
@@ -303,13 +278,8 @@
   function applyFooter(){
     const settings=document.querySelector('[data-voice-settings]');
     if(settings) settings.textContent=window.__voiceOverlay.profileName?`Pi 语音设置 · ${window.__voiceOverlay.profileName}`:'Pi 语音设置';
-    const recover=document.querySelector('[data-voice-recover]');
-    if(recover) {
-      recover.style.display=window.__voiceOverlay.hasDraft?'':'none';
-      const label=window.__voiceOverlay.draftDelivery==='unconfirmed'?'发送结果未确认，请先检查会话列表':'有未发出的录音，点击填入输入框';
-      if(recover.textContent!==label) recover.textContent=label;
-    }
   }
+
   function boot(){
     inspect();let scheduled=false;
     new MutationObserver(()=>{if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;inspect();});}).observe(document.body,{childList:true,subtree:true});

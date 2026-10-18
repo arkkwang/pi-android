@@ -19,18 +19,15 @@ class ProfileStoreTest {
         assertNull(SettingsStore.active(c)); assertTrue(SettingsStore.profiles(c).isEmpty())
     }
     private fun profile(id: String) = ServerProfile(id,id,"http://localhost:30141","secret","/$id")
-    @Test fun identicalServerProfilesKeepDefaultsTargetsAndDraftsSeparate() {
+    @Test fun identicalServerProfilesKeepDefaultsAndTargetsSeparate() {
         val c=context(); val a=SettingsStore.save(c,profile("a")); val b=SettingsStore.save(c,profile("b"))
         assertEquals(a,SettingsStore.active(c))
         SettingsStore.rememberTarget(c,"/a/current")
-        val draft=Draft.capture("private a","/a/current",null,"replace")
-        DraftStore.save(c,draft)
         SettingsStore.activate(c,b.id)
-        assertEquals("/b",SettingsStore.cwd(c)); assertEquals("/b",SettingsStore.targetCwd(c,b)); assertNull(DraftStore.load(c))
+        assertEquals("/b",SettingsStore.cwd(c)); assertEquals("/b",SettingsStore.targetCwd(c,b))
         SettingsStore.rememberTarget(c,"/b/current")
-        DraftStore.clear(c,draft.id) // B's ACK cannot clear A.
         SettingsStore.activate(c,a.id)
-        assertEquals("/a",SettingsStore.cwd(c)); assertEquals("/a/current",SettingsStore.targetCwd(c,a)); assertEquals(draft,DraftStore.load(c))
+        assertEquals("/a",SettingsStore.cwd(c)); assertEquals("/a/current",SettingsStore.targetCwd(c,a))
     }
     @Test fun connectionEditsRotateScopeButNameAndDefaultEditsDoNot() {
         val c=context(); val a=SettingsStore.save(c,profile("a"))
@@ -39,25 +36,16 @@ class ProfileStoreTest {
         assertEquals(a.id,renamed.id)
         val updated=SettingsStore.save(c,renamed.copy(password="different"))
         assertNotEquals(a.id,updated.id); assertEquals(updated,SettingsStore.active(c))
-        assertEquals("/new-default",SettingsStore.targetCwd(c,updated)); assertNull(DraftStore.load(c))
+        assertEquals("/new-default",SettingsStore.targetCwd(c,updated))
         assertFalse(SettingsStore.profiles(c).any { it.id==a.id })
     }
-    @Test fun pendingDraftBlocksChangingItsConnection() {
+    @Test fun obsoleteRecordingDataCannotBlockConnectionRepair() {
         val c=context(); val a=SettingsStore.save(c,profile("a"))
-        DraftStore.save(c,Draft.capture("pending","/a",null,"replace"))
-        assertTrue(runCatching { SettingsStore.save(c,a.copy(url="http://other:30141")) }.isFailure)
-        assertEquals(a,SettingsStore.active(c)); assertEquals("pending",DraftStore.load(c)?.text)
-    }
-    @Test fun lateCaptureStaysWithOriginalProfileAndDeleteCleansOnlyThatProfile() {
-        val c=context(); val a=SettingsStore.save(c,profile("a")); val b=SettingsStore.save(c,profile("b"))
-        SettingsStore.activate(c,b.id)
-        DraftStore.completeCapture(c,"late a","/a",null,a.id)
-        assertNull(DraftStore.load(c)); assertEquals("late a",DraftStore.load(c,a.id)?.text)
-        DraftStore.save(c,Draft.capture("keep b","/b",null,"replace"))
-        SettingsStore.delete(c,a.id)
-        assertEquals(b,SettingsStore.active(c)); assertNull(DraftStore.load(c,a.id)); assertEquals("keep b",DraftStore.load(c)?.text)
-        SettingsStore.delete(c,b.id)
-        assertNull(SettingsStore.active(c)); assertNull(DraftStore.load(c)); assertTrue(SettingsStore.profiles(c).isEmpty())
+        c.getSharedPreferences("voice_profile_drafts",0).edit().putString("draft:a","obsolete").commit()
+        val repaired=SettingsStore.save(c,a.copy(url="http://other:30141"))
+        assertEquals(repaired,SettingsStore.active(c))
+        assertEquals("http://other:30141",repaired.url)
+        assertNotEquals(a.id,repaired.id)
     }
     @Test fun deletingActiveSelectsRemainingProfileAndUnknownActivationFails() {
         val c=context(); SettingsStore.save(c,profile("a")); val b=SettingsStore.save(c,profile("b"))
