@@ -1,4 +1,4 @@
-# VoiceAssist
+# PiAndroid
 
 Android 本地语音录入壳：WebView 加载原版 Pi Web，在其上叠加语音录入能力。识别使用端侧模型（sherpa-onnx + Qwen3-ASR-0.6B int8），录音、识别与词库纠错在手机本地完成，不上传音频、不依赖在线 ASR 服务。可选启用云端文字整理，仅发送本次转录文字，修正停顿造成的断句和无意义语气词。
 

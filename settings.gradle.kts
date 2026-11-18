@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VoiceAssist"
+rootProject.name = "pi-android"
 include(":app")

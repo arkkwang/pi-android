@@ -309,7 +309,7 @@
   }
   function applyFooter(){
     const settings=document.querySelector('[data-voice-settings]');
-    if(settings) settings.textContent=window.__voiceOverlay.profileName?`Pi 语音设置 · ${window.__voiceOverlay.profileName}`:'Pi 语音设置';
+    if(settings) settings.textContent=window.__voiceOverlay.profileName?`PiAndroid 设置 · ${window.__voiceOverlay.profileName}`:'PiAndroid 设置';
   }
 
   function boot(){

@@ -37,7 +37,7 @@ async function open(id,cwd='') {
   await page.evaluate(overlay);
   await state(id);
 }
-async function state(id) { await page.evaluate(id=>window.VoiceNative.onmessage({data:JSON.stringify({type:'state',profileId:id,profileName:id,defaultCwd:'/default'})}),id); }
+async function state(id, name=id) { await page.evaluate(({id,name})=>window.VoiceNative.onmessage({data:JSON.stringify({type:'state',profileId:id,profileName:name,defaultCwd:'/default'})}),{id,name}); }
 async function calls() { return page.evaluate(()=>window.calls); }
 async function injectTranscript(text, route) {
   await page.evaluate(({text,route})=>window.VoiceNative.onmessage({data:JSON.stringify({type:'transcript',text,route:route ?? location.href})}),{text,route});
@@ -54,7 +54,10 @@ try {
   assert.equal((await calls()).some(c=>c.type==='saveDefaults'),false,'route must not overwrite profile default');
   await page.locator('textarea').fill('keep this unsent');
   assert.equal(await page.locator('[data-voice-profiles]').count(),0,'profiles row removed from sidebar');
-  assert.equal(await page.locator('[data-voice-settings]').textContent(),'Pi 语音设置 · a','settings row carries profile name');
+  await state('a','');
+  assert.equal(await page.locator('[data-voice-settings]').textContent(),'PiAndroid 设置','settings row without profile name');
+  await state('a');
+  assert.equal(await page.locator('[data-voice-settings]').textContent(),'PiAndroid 设置 · a','settings row carries profile name');
   await page.locator('[data-voice-settings]').click();
   assert.deepEqual((await calls()).at(-1),{type:'openSettings',mayChangeConnection:false});
   assert.equal(await page.locator('textarea').inputValue(),'keep this unsent');

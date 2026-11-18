@@ -1,18 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 启动图标前景：与应用内主控件（绿色麦克风圆球 + 白色麦克风）同一图形。
-     ic_mic 的 24dp 图形放大 2.5x，居中放在 108dp 自适应图标画布内（60dp，处于 66dp 安全区）。 -->
+<!-- Pi 的官方彩色标志：https://pi.dev/logo.svg
+     缩放后约 46dp × 46dp，四角也落在 66dp 圆形安全区内。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:viewportWidth="800"
+    android:viewportHeight="800">
     <group
-        android:translateX="24"
-        android:translateY="24"
-        android:scaleX="2.5"
-        android:scaleY="2.5">
+        android:pivotX="400"
+        android:pivotY="400"
+        android:scaleX="0.72"
+        android:scaleY="0.72">
         <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z" />
+            android:fillColor="#F09082"
+            android:pathData="M165.29 165.29H517.36V400H400V282.65H165.29Z" />
+        <path
+            android:fillColor="#4D9ABF"
+            android:pathData="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z" />
+        <path
+            android:fillColor="#F1BE58"
+            android:pathData="M517.36 400H634.72V634.72H517.36Z" />
     </group>
 </vector>

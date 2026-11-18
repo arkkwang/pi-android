@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 品牌绿：主控件、强调色与启动图标背景共用 -->
+    <!-- 主控件与强调色 -->
+    <color name="launcher_background">#111111</color>
     <color name="accent_green">#267454</color>
     <color name="recording_red">#FF453A</color>
     <color name="surface_floating">#FAFCFA</color>

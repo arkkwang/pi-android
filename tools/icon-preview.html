@@ -8,8 +8,8 @@
   .row { display: flex; gap: 28px; align-items: flex-end; }
   .cell { text-align: center; font-size: 11px; color: #63746a; }
   .dark { background: #10141a; padding: 20px; border-radius: 12px; display: inline-block; }
-  .ai { display: inline-block; width: var(--s); height: var(--s); background: #267454; position: relative; overflow: hidden; }
-  .ai svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .ai { display: inline-block; width: var(--s); height: var(--s); background: #111111; position: relative; overflow: hidden; }
+  .ai svg { position: absolute; inset: -25%; width: 150%; height: 150%; }
   .circle { border-radius: 50%; }
   .rrect { border-radius: 22%; }
   .squircle { border-radius: 30%; }
@@ -21,22 +21,27 @@
 </style>
 </head>
 <body>
-  <h2>启动图标 · 不同遮罩 / 尺寸 / 背景（自适应图标：绿底白麦，108dp 画布，mic 缩放 2.5x 居中）</h2>
+  <h2>启动图标 · 不同遮罩 / 尺寸 / 背景（自适应图标：深色底 + Pi 彩色标志）</h2>
   <div class="row" id="masks"></div>
   <h2>深色壁纸下的辨识度（48px 实际启动器尺寸）</h2>
   <div class="dark"><div class="row" id="dark"></div></div>
   <h2>主题图标（Android 13+ Monochrome 取形示意）</h2>
   <div class="row" id="themed"></div>
-  <h2>与应用内主控件的一致性：图标 vs 录音球（空闲/录音）</h2>
+  <h2>桌面图标与应用内录音球（录音球保持不变）</h2>
   <div class="row">
-    <div class="cell"><span class="ai circle" style="--s:72px" data-mic></span><div class="label-line">启动图标（圆遮罩）</div></div>
+    <div class="cell"><span class="ai circle" style="--s:72px" data-logo></span><div class="label-line">启动图标（圆遮罩）</div></div>
     <div class="cell"><span class="orb" style="--s:72px" data-mic></span><div class="label-line">App 内圆球 · 空闲（#267454）</div></div>
     <div class="cell"><span class="orb" style="--s:72px; background:#FF453A" data-mic></span><div class="label-line">App 内圆球 · 录音（#FF453A）</div></div>
   </div>
 <script>
   const MIC = "M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z";
-  function micSVG() {
-    return `<svg viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg"><g transform="translate(24,24) scale(2.5)"><path fill="#FFFFFF" d="${MIC}"/></g></svg>`;
+  function logoSVG() {
+    return `<svg viewBox="0 0 800 800" xmlns="http://www.w3.org/2000/svg">
+      <g transform="translate(400,400) scale(.72) translate(-400,-400)">
+        <path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/>
+        <path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/>
+        <path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/>
+      </g></svg>`;
   }
   function orbSVG() {
     return `<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="${MIC}"/></svg>`;
@@ -55,18 +60,17 @@
     ['rrect', 96, '方圆角遮罩 · 96px'], ['rrect', 48, '方圆角 · 48px'],
     ['squircle', 96, '大圆角 · 96px'], ['squircle', 48, '大圆角 · 48px'],
   ];
-  masks.forEach(([c, s, t]) => make(document.getElementById('masks'), c, s, t, micSVG()));
-  ['circle', 'rrect'].forEach(c => make(document.getElementById('dark'), c, 48, c === 'circle' ? '圆形' : '方圆角', micSVG()));
+  masks.forEach(([c, s, t]) => make(document.getElementById('masks'), c, s, t, logoSVG()));
+  ['circle', 'rrect'].forEach(c => make(document.getElementById('dark'), c, 48, c === 'circle' ? '圆形' : '方圆角', logoSVG()));
   ['circle', 'rrect'].forEach(c => {
     const cell = document.createElement('div'); cell.className = 'cell';
     const el = document.createElement('span'); el.className = 'ai themed ' + c; el.style.setProperty('--s', '64px');
-    el.innerHTML = micSVG(); cell.appendChild(el);
+    el.innerHTML = logoSVG(); cell.appendChild(el);
     const t = document.createElement('div'); t.className = 'label-line'; t.textContent = '主题图标'; cell.appendChild(t);
     document.getElementById('themed').appendChild(cell);
   });
-  document.querySelectorAll('[data-mic]').forEach(el => {
-    el.innerHTML = el.classList.contains('orb') ? orbSVG() : micSVG();
-  });
+  document.querySelector('[data-logo]').innerHTML = logoSVG();
+  document.querySelectorAll('[data-mic]').forEach(el => { el.innerHTML = orbSVG(); });
 </script>
 </body>
 </html>

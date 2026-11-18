@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 自适应图标：品牌绿底 + 白色麦克风；monochrome 供 Android 13+ 主题图标取形 -->
+<!-- 自适应图标：深色底 + Pi 彩色标志；monochrome 供 Android 13+ 主题图标取形 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/accent_green" />
+    <background android:drawable="@color/launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
     <monochrome android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>

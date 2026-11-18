@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pi 语音</string>
-    <string name="assistant_service_label">Pi 语音助手</string>
+    <string name="app_name">PiAndroid</string>
+    <string name="assistant_service_label">PiAndroid 语音助手</string>
     <string name="mic_desc">开始 / 结束听写</string>
     <string name="no_speech">没有听到内容</string>
-    <string name="ime_label">Pi 语音输入（离线）</string>
+    <string name="ime_label">PiAndroid 语音输入（离线）</string>
     <string name="ime_idle">轻点圆球或按住侧键说话，说完自动输入</string>
     <string name="ime_done">已输入</string>
     <string name="ime_copied">无焦点输入框，已复制到剪贴板</string>
-    <string name="vocab_applied">词库纠错：%1$s</string>
     <string name="record_seconds">%1$d 秒</string>
     <string name="shortcut_capture_short">开始语音</string>
     <string name="shortcut_capture_long">录音并新建 Pi 会话</string>
