@@ -4,6 +4,31 @@
   window.__voiceOverlay = { version: 1 };
   const bridge = window.VoiceNative;
   const send = value => bridge.postMessage(JSON.stringify(value));
+  // Observe Pi Web's own session stream, without changing its event handler or requiring Web Push.
+  // Only prompt_done ends a user prompt: agent_settled may precede a retry or queued work.
+  const NativeEventSource = window.EventSource;
+  window.EventSource = class extends NativeEventSource {
+    constructor(url, options) {
+      super(url, options);
+      const endpoint = new URL(url, document.baseURI);
+      if (endpoint.origin !== location.origin) return;
+      const match = /^\/api\/agent\/([A-Za-z0-9._-]{1,128})\/events$/.exec(endpoint.pathname);
+      if (!match) return;
+      const id = match[1];
+      let active = false;
+      this.addEventListener('message', message => {
+        let event;
+        try { event = JSON.parse(message.data); } catch { return; }
+        if (event.type === 'connected') active = event.isStreaming === true;
+        else if (event.type === 'agent_start') active = true;
+        else if (event.type === 'prompt_error') active = false;
+        else if (event.type === 'prompt_done') {
+          if (active && !event.aborted) send({ type: 'agentCompleted', id });
+          active = false;
+        }
+      });
+    }
+  };
   const input = () => document.querySelector('textarea.chat-input-textarea');
   const profileId = window.__voiceProfileId || 'test';
   // Pi Web 0.11.1 stores workspace/session/cwd/terminal memories with this prefix.

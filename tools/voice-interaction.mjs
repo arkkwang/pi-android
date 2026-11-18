@@ -17,6 +17,10 @@ async function open() {
   await page.goto('http://voice.test/?cwd=%2Fproject');
   await page.evaluate(() => {
     window.events = []; window.sends = [];
+    window.EventSource = class extends EventTarget {
+      constructor(url) { super(); this.url = url; window.testStream = this; }
+      emit(value) { this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(value) })); }
+    };
     window.VoiceNative = { postMessage: raw => window.events.push(JSON.parse(raw)) };
     const editor = document.querySelector('textarea'), button = document.querySelector('button');
     // A DOM input event updates the frontend's send state, as ChatInput.onChange does.
@@ -29,6 +33,20 @@ async function open() {
 try {
   await open();
   assert.ok((await events()).some(e => e.type === 'composerReady'));
+  await page.evaluate(() => {
+    const stream = new EventSource('/api/agent/test-session/events?holder=fixture');
+    stream.emit({ type: 'agent_start' });
+    stream.emit({ type: 'agent_settled' }); // not yet the end of the logical prompt
+    stream.emit({ type: 'prompt_done' });
+    stream.emit({ type: 'prompt_done' });
+    stream.emit({ type: 'agent_start' });
+    stream.emit({ type: 'prompt_done', aborted: true });
+    stream.emit({ type: 'agent_start' });
+    stream.emit({ type: 'prompt_error' });
+    stream.emit({ type: 'prompt_done' });
+  });
+  assert.deepEqual((await events()).filter(e => e.type === 'agentCompleted'),
+    [{ type: 'agentCompleted', id: 'test-session' }], 'successful prompts notify once; aborted or failed runs do not');
   const hint = await page.locator('[data-voice-hint]').textContent();
   assert.ok(hint.includes('停顿 2 秒自动结束') && !hint.includes('松开后'));
   await page.locator('textarea').dispatchEvent('pointerdown', { pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 20 });

@@ -1,6 +1,9 @@
 package com.example.voiceassist
 
 import android.app.Activity
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -35,6 +38,7 @@ class MainActivity : Activity() {
     private var recordingPage = -1
     private var recordingRoute = ""
     private var resumed = false
+    private var stopped = false
     private var connection: ConnectionConfig? = null
     private val sessionNavigation = SessionNavigation()
     private var composer: ComposerHandoff.Content? = null
@@ -62,8 +66,16 @@ class MainActivity : Activity() {
         VoiceTiming.mark("main.intent.reuse pending=" + sessionNavigation.pendingSession?.take(8))
         // onResume validates the current connection before notifying the retained trusted page.
     }
+    override fun onStart() { super.onStart(); stopped = false }
     override fun onResume() {
         super.onResume(); resumed = true
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            val prefs = getSharedPreferences("completion-notification", MODE_PRIVATE)
+            if (!prefs.getBoolean("permissionAsked", false)) {
+                prefs.edit().putBoolean("permissionAsked", true).apply()
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 74)
+            }
+        }
         VoiceTiming.mark("main.resume")
         if (connection != configuredConnection()) {
             profileFallback.reset() // 连接已被外部改变，回退轮次重新计
@@ -96,7 +108,7 @@ class MainActivity : Activity() {
         if (!intent.hasExtra(EXTRA_TARGET_SESSION)) return
         val profile = intent.getStringExtra(EXTRA_TARGET_PROFILE) ?: SettingsStore.activeId(this)
         if (profile != SettingsStore.activeId(this)) {
-            Toast.makeText(this, "录音属于其他 Profile，请切回原 Profile 查看", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "会话属于其他 Profile，请切回原 Profile 查看", Toast.LENGTH_LONG).show()
             intent.removeExtra(EXTRA_TARGET_SESSION)
             intent.removeExtra(EXTRA_TARGET_PROFILE)
             return
@@ -104,7 +116,7 @@ class MainActivity : Activity() {
         sessionNavigation.request(intent.getStringExtra(EXTRA_TARGET_SESSION), profile)
     }
     override fun onPause() { resumed = false; super.onPause() }
-    override fun onStop() { if (composer != null) failComposer("页面已离开，请重新录音"); super.onStop() }
+    override fun onStop() { stopped = true; if (composer != null) failComposer("页面已离开，请重新录音"); super.onStop() }
     private fun fail(message: String, retryable: Boolean = true) {
         if (composer != null) failComposer("页面未能打开，请重新录音")
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24,48,24,24) }
@@ -286,6 +298,12 @@ class MainActivity : Activity() {
                 }
             }
             "notify" -> Toast.makeText(this,field(j,"message",500),Toast.LENGTH_LONG).show()
+            "agentCompleted" -> {
+                val id = field(j, "id", 128)
+                require(VoicePolicy.validSessionId(id)) { "会话 ID 无效" }
+                // The bridge is already restricted to this Profile's trusted main frame.
+                if (stopped) SessionCompletionNotification.show(this, connection!!.profileId, id)
+            }
             "openSettings" -> { require(resumed && !recording); startActivityForResult(Intent(this, SettingsActivity::class.java).putExtra("mayChangeConnection",j.optBoolean("mayChangeConnection",false)),72) }
             "rememberTarget" -> { require(resumed); SettingsStore.rememberTarget(this,field(j,"cwd",4096,true)) }
             // 统一发送信号（overlay fetch 包装器识别 {type:"prompt"} 成功后上报）：
